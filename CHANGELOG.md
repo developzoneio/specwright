@@ -472,6 +472,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     exercise the lean format; `07` stays legacy on purpose.
 
 ### Removed
+- **Shipped follow-up dropped from `docs/engineering-notes.md`** - the case-sensitivity row shipped in
+  SW-137 and was the last one under "Worth a ticket first", so that section goes too.
 - **`docs/superpowers/` (third-party plugin plans and design specs)** - the plans for shipped work
   had become copies of the code. The design rationale, hook bash/pwsh parity rules and open
   follow-ups found nowhere else (re-checked against the current hooks) move to the new
