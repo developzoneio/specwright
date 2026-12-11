@@ -481,6 +481,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a note; `historicalExclusions` drops the path.
 
 ### Fixed
+- **The verify gate reads the spec ID from the row's ID cell (SW-138)** - `spec-gate` Rule 0 took the
+  first feature ID anywhere on a `done` line. Closing a BUG row titled "regression of FEAT-c" was
+  denied because FEAT-c had no passing `06-verify.md`, and text naming a verified feature before a
+  row hid the unverified feature that was being closed. Both twins now read a full row's ID cell.
+  - **Already-done rows.** The on-disk index is read the same way. Before, a closed BUG row whose
+    title named a feature made that feature look closed, so Rule 0 skipped its close-out.
+  - **Partial rows.** An Edit that sends only part of a row is still matched by the first feature ID
+    on the line, so none of them is more permissive than before.
+  - **Whitespace.** A `done` cell padded with a non-ASCII space (NBSP) was a done row in pwsh only.
+    The bash twin now matches it too.
+  - 10 new conformance fixtures.
 - **`refine` at a plan gate revises the plan (SW-135, ADR 0039)** - it called the architect in the
   mode that may edit only `00-spec.md`, then planned again without the feedback, so "split T02"
   became a spec edit or was lost. `/sd:feature` Gate 2 (both faces) and Face S, `/sd:port` Gate 4 and

@@ -193,22 +193,42 @@ resolve_feature_prefix() {
     fi
 }
 
-# Prints the first feature ID of each `done` table line on stdin, sorted and
-# unique. The prefix is regex-escaped even though the shape check admits only
-# [A-Z0-9], so loosening that check cannot widen this pattern.
+# Prints the feature IDs that the `done` table lines on stdin close, sorted and
+# unique. Mirrors Get-DoneLineFeatureIds in spec-gate.ps1. Two ways to read a
+# line (SW-138):
+#   - A full row "| <spec ID> | <type> | done | ..." -> its ID cell, and nothing
+#     else: a feature named in the title of a BUG row is not being closed.
+#   - Anything else -> the first feature ID anywhere. An Edit may send part of a
+#     row, whose cells cannot be told apart, and dropping the ID there would
+#     leave an index outside paths.protected with no gate at all.
+# Two guards keep a partial row from passing as a full one. Text before the first
+# pipe may be the tail of the real ID cell, so such a line is read both ways. A
+# `done` type cell means the line may start one cell late (its type cell is the
+# real status cell), so it is never a full row.
+# The prefix is regex-escaped even though the shape check admits only [A-Z0-9],
+# so loosening that check cannot widen this pattern.
 # `ws` spells out, as UTF-8 bytes, what \s matches in spec-gate.ps1 (NBSP and
 # the other Unicode spaces included): [[:space:]] is ASCII or locale-dependent,
 # so "|<NBSP>done<NBSP>|" was a done line in one twin only. LC_ALL=C keeps awk
 # on bytes.
 extract_done_feature_ids() {
-    LC_ALL=C awk -v prefix="${feature_prefix}" '
+    LC_ALL=C awk -v prefix="${feature_prefix}" -v prefixes="${spec_prefixes}" '
+            function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
             BEGIN {
                 gsub(/[^A-Za-z0-9]/, "\\\\&", prefix); pattern = prefix "-[A-Za-z0-9_-]+"
                 ws = "([ \t\r\v\f]|\302\205|\302\240|\341\232\200|\342\200[\200-\212\250\251\257]" \
                      "|\342\201\237|\343\200\200)*"
                 done_cell = "[|]" ws "done" ws "[|]"
+                row_id = "^(" prefixes ")-[A-Za-z0-9_-]+$"
             }
-            $0 ~ done_cell && match($0, pattern) { print substr($0, RSTART, RLENGTH) }' 2>/dev/null \
+            $0 ~ done_cell {
+                n = split($0, f, "|")
+                id = trim(f[2])
+                is_row = (n >= 5 && id ~ row_id && trim(f[4]) == "done" && trim(f[3]) != "done")
+                if (is_row && id ~ ("^" pattern "$")) { print id }
+                if (is_row && trim(f[1]) == "") { next }
+                if (match($0, pattern)) { print substr($0, RSTART, RLENGTH) }
+            }' 2>/dev/null \
         | tr -d '\r' | LC_ALL=C sort -u
 }
 
@@ -933,16 +953,15 @@ if [[ "${verify_gate}" == "true" && "${rel_lower}" == "${index_rel_lower}" ]]; t
     esac
 
     if [[ -n "${fragments}" ]]; then
-        # IDs marked done in the pending edit's new content. Extracts only the
-        # FIRST id per line (matches pwsh's `-match` + $Matches[0] semantics) -
-        # a `grep -o` here would emit every id on the line, including one that
-        # is merely mentioned in a title (e.g. "Follow-up to BUG-002"), which
-        # would wrongly fold an unrelated spec into the transition set.
+        # IDs marked done in the pending edit's new content, read from each
+        # row's ID cell - an ID merely mentioned in a title (e.g. "regression of
+        # FEAT-002") must not fold an unrelated spec into the transition set.
         # Feature rows only (see Rule 0 scope comment above): DELIBERATELY
         # narrower than Rule 3's in-progress scan below.
         pending_done="$(printf '%s' "${fragments}" | extract_done_feature_ids)"
         # IDs the on-disk index already records as done (not a transition).
-        # Same first-match-per-line extraction as above.
+        # Same extraction as above: a done BUG row whose title names a feature
+        # must not make that feature look closed already.
         already_done=""
         if [[ -f "${index_path}" ]]; then
             already_done="$(extract_done_feature_ids < "${index_path}")"

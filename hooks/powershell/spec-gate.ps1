@@ -354,19 +354,48 @@ function Get-InProgressSpecs {
     return $result
 }
 
+# The feature IDs that one index line closes, or none when it is not a `done`
+# table line. Mirrors extract_done_feature_ids in spec-gate.sh. Two ways to read
+# a line (SW-138):
+#   - A full row "| <spec ID> | <type> | done | ..." -> its ID cell, and nothing
+#     else: a feature named in the title of a BUG row is not being closed.
+#   - Anything else -> the first feature ID anywhere. An Edit may send part of a
+#     row, whose cells cannot be told apart, and dropping the ID there would
+#     leave an index outside paths.protected with no gate at all.
+# Two guards keep a partial row from passing as a full one. Text before the first
+# pipe may be the tail of the real ID cell, so such a line is read both ways. A
+# 'done' type cell means the line may start one cell late (its type cell is the
+# real status cell), so it is never a full row.
+function Get-DoneLineFeatureIds {
+    param([string]$Line, [string]$Prefixes, [string]$FeaturePrefix)
+    $ids = New-Object System.Collections.Generic.List[string]
+    if ($Line -notmatch '\|\s*done\s*\|') { return ,$ids }
+    # -cmatch, like the awk match in spec-gate.sh: a title word such as
+    # "story-points" is not an ID under the prefix STORY.
+    $idPattern = [regex]::Escape($FeaturePrefix) + '-[A-Za-z0-9_\-]+'
+    $f = $Line.Split('|')
+    if ($f.Count -ge 5) {
+        $id = $f[1].Trim(' ', "`t")
+        $isRow = ($id -cmatch "^($Prefixes)-[A-Za-z0-9_\-]+\z") -and
+            ($f[3].Trim(' ', "`t") -ceq 'done') -and ($f[2].Trim(' ', "`t") -cne 'done')
+        if ($isRow -and ($id -cmatch "^$idPattern\z")) { $ids.Add($id) | Out-Null }
+        if ($isRow -and ($f[0].Trim(' ', "`t") -eq '')) { return ,$ids }
+    }
+    if ($Line -cmatch $idPattern) { $ids.Add($Matches[0]) | Out-Null }
+    return ,$ids
+}
+
 function Get-DoneTransitionIds {
     param(
         [object]$HookInput,
         [string]$IndexPath,
+        [string]$Prefixes,
         [string]$FeaturePrefix = 'FEAT'
     )
     # IDs that the pending edit marks as done but that the on-disk index does
     # not yet record as done. Fragments are the tool-specific NEW content.
     # Feature rows only (see Rule 0 comment below): the id extraction here is
-    # DELIBERATELY narrower than Rule 3's in-progress scan. -cmatch, like the
-    # awk match in spec-gate.sh: a title word such as "story-points" is not an
-    # ID under the prefix STORY.
-    $idPattern = [regex]::Escape($FeaturePrefix) + '-[A-Za-z0-9_\-]+'
+    # DELIBERATELY narrower than Rule 3's in-progress scan.
     $fragments = New-Object System.Collections.Generic.List[string]
     try {
         $tool = $HookInput.tool_name
@@ -389,8 +418,10 @@ function Get-DoneTransitionIds {
     if (Test-Path -LiteralPath $IndexPath) {
         try {
             foreach ($line in (Get-Content -LiteralPath $IndexPath -Encoding UTF8 -ErrorAction Stop)) {
-                if ($line -match '\|\s*done\s*\|' -and $line -cmatch $idPattern) {
-                    [void]$alreadyDone.Add($Matches[0])
+                # Same extraction as the pending edit below: a done BUG row whose
+                # title names a feature must not make that feature look closed.
+                foreach ($id in (Get-DoneLineFeatureIds -Line $line -Prefixes $Prefixes -FeaturePrefix $FeaturePrefix)) {
+                    [void]$alreadyDone.Add($id)
                 }
             }
         } catch { }
@@ -399,8 +430,7 @@ function Get-DoneTransitionIds {
     $result = New-Object System.Collections.Generic.List[string]
     foreach ($frag in $fragments) {
         foreach ($line in ($frag -split "`n")) {
-            if ($line -match '\|\s*done\s*\|' -and $line -cmatch $idPattern) {
-                $id = $Matches[0]
+            foreach ($id in (Get-DoneLineFeatureIds -Line $line -Prefixes $Prefixes -FeaturePrefix $FeaturePrefix)) {
                 if (-not $alreadyDone.Contains($id) -and -not $result.Contains($id)) {
                     $result.Add($id) | Out-Null
                 }
@@ -1266,7 +1296,8 @@ if ([string]::Equals($rel, $indexRel, [System.StringComparison]::OrdinalIgnoreCa
 
 if ($verifyGateOn -and [string]::Equals($rel, $indexRel, [System.StringComparison]::OrdinalIgnoreCase)) {
     $indexAbs = Join-Path $projectRoot $indexRel
-    $doneIds = Get-DoneTransitionIds -HookInput $hookInput -IndexPath $indexAbs -FeaturePrefix $featurePrefix
+    $doneIds = Get-DoneTransitionIds -HookInput $hookInput -IndexPath $indexAbs `
+        -Prefixes $specPrefixes -FeaturePrefix $featurePrefix
     if ($doneIds.Count -gt 0) {
         $missing = New-Object System.Collections.Generic.List[string]
         foreach ($id in $doneIds) {

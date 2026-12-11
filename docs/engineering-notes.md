@@ -123,7 +123,9 @@ or rule rather than a line number so they survive edits.
 | `\\?\` extended-length and drive-relative `C:foo` paths fall back to the raw path in both impls | They escape the protected-path comparison |
 | The base-prefix check has no segment boundary (`/ws` matches `/wsx/...`) | Fails closed; not exploitable, but wrong |
 | A bare-string `paths.protected` | bash allows (jq iteration errors, yields nothing); pwsh blocks (`@()` wraps it) |
-| Rule 0 takes the first `FEAT-` ID anywhere on a `done` line, not from the first table cell | A done line whose title names another FEAT ID with a passing artifact allows the whole edit and skips Rule 0b. Fix: anchor to `^\|\s*FEAT-` |
+| Rule 0 cannot tell which row a partial row belongs to (SW-138 kept this as it was) | An Edit that sends only `\| done \| ... see FEAT-b \|` on an unverified FEAT-a row is allowed when FEAT-b passed verify. A status cell alone carries no ID, so only Rule 1 blocks it, and an index left out of `paths.protected` has no Rule 1. Fix: rebuild the post-edit row, as Rule 0b does |
+| `done` in the Rule 0 line match is case-insensitive in pwsh only | A `\| Done \|` feature row is gated in pwsh and not in bash. Rule 0b and Rule 1 still apply |
+| The pwsh `spec_transition` row pattern uses `\s` and ignores case; bash trims space and tab | Metrics only: pwsh records a transition for a row bash does not read |
 | A backslash `spec.dir` is not normalized in bash (`index_rel` is, `spec_dir` is not) | Latent; only on true POSIX bash with a Windows-style config |
 | `StartsWith(string)` without a `StringComparison` in pwsh (`'/'` in `spec-gate.ps1`) | Latent culture sensitivity. The same call form is also used in `subagent-retro.ps1`, `handoff-integrity.ps1` and `stop-gate.ps1` (heading prefixes there) |
 
