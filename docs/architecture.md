@@ -244,7 +244,7 @@ bash identical).
 ### `spec-gate` (`PreToolUse`, Edit / Write / MultiEdit / Bash / PowerShell)
 
 Runs before any code-editing tool. Decides:
-- Editing the spec index (`.specs/index.md`)? -> a FEAT row moving to `done` needs a passing
+- Editing the spec index (`.specs/index.md`)? -> a feature row moving to `done` needs a passing
   `/sd:verify` artifact (Rule 0). An edit whose only effect is new rows at `draft`/`approved`
   and/or Status-only moves along a workflow edge is allowed (Rule 0b) - this is how every
   workflow records its own gates. Anything else falls through to the protected-path block.

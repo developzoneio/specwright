@@ -479,6 +479,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a note; `historicalExclusions` drops the path.
 
 ### Fixed
+- **The verify gate follows a custom feature prefix (SW-136)** - `spec-gate` matched a literal
+  `FEAT-` in Rule 0 and Rule 0b, so with `spec.prefixes.feature` set to, say, `STORY` a feature row
+  moved to `done` with no passing `06-verify.md`. Both twins now build the pattern from the
+  configured prefix (default `FEAT`), and the bash complexity-split metric uses it too, as pwsh
+  already did. In that project a literal `FEAT-n` row is an ordinary row.
+  - **Case.** The pwsh twin accepted a lowercase prefix that bash rejects, which left the gate off
+    there. Both now reject it. The pwsh done-ID match is case-sensitive too, so a title word such
+    as `story-points` is not read as a spec ID.
+  - 9 new conformance fixtures.
 - **The hook conformance harness compares case-sensitively (SW-137)** - `run-conformance.ps1`
   matched each twin's normalized decision against the golden with `-eq`, which ignores case, so a
   twin that printed `"Block"` where the golden says `"block"` passed. The golden match, the rotated

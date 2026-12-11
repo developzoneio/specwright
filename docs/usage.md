@@ -377,9 +377,9 @@ elsewhere in the codebase), pass the donor path or symbol directly as `--from`; 
   hardcoded in the hook scripts) - a `PORT-` spec is invisible to in-progress-spec detection,
   context injection, and lesson scoping. Workaround: set `hooks.specGate.mode: "warn"` for the
   duration of the port, or track the work under an accompanying FEAT spec.
-- `hooks.specGate.verifyGate` is FEAT-scoped, so a port's `done` close-out is not verify-gated by
-  the hook - `/sd:port` Phase 9 still runs `/sd:verify` itself and requires `result: pass` before
-  closing out.
+- `hooks.specGate.verifyGate` covers feature rows only (`spec.prefixes.feature`), so a port's `done`
+  close-out is not verify-gated by the hook - `/sd:port` Phase 9 still runs `/sd:verify` itself and
+  requires `result: pass` before closing out.
 
 ---
 
