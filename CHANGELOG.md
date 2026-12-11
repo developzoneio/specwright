@@ -481,6 +481,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a note; `historicalExclusions` drops the path.
 
 ### Fixed
+- **`refine` at a plan gate revises the plan (SW-135, ADR 0039)** - it called the architect in the
+  mode that may edit only `00-spec.md`, then planned again without the feedback, so "split T02"
+  became a spec edit or was lost. `/sd:feature` Gate 2 (both faces) and Face S, `/sd:port` Gate 4 and
+  `/sd:refactor` Gate 4 now call `TASK = plan` with the new Mode 2 input `PLAN_FEEDBACK`, and the
+  plan on disk is revised instead of written again. Feedback that needs a spec change comes back as
+  `needs-input`: the spec is edited first, then the plan. The coverage count runs after every
+  revision. New e2e `26-feature-plan-refine`, with a `file-body-unchanged` assertion type.
 - **The verify gate follows a custom feature prefix (SW-136)** - `spec-gate` matched a literal
   `FEAT-` in Rule 0 and Rule 0b, so with `spec.prefixes.feature` set to, say, `STORY` a feature row
   moved to `done` with no passing `06-verify.md`. Both twins now build the pattern from the

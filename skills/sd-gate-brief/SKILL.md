@@ -151,7 +151,9 @@ Per gate, for `/sd:feature`:
   could reasonably prefer. **A decision the approved `00-spec.md` already settles is not a plan
   decision**: the `yes` at spec approval took it, shown or collapsed. List only the decisions the
   plan adds; `N` counts those alone. The architect applies this when it builds the block; the
-  main thread drops any such decision that still arrives before it writes the section. After
+  main thread drops any such decision that still arrives before it writes the section. The one
+  exception, in every workflow, is a spec change that `refine` at this gate caused (ADR 0039): no
+  `yes` has taken it yet, so the main thread lists it first. After
   `Risk:`, the coverage line from the Phase 3 Coverage count: `Criteria with no task: none` or,
   when the count is above 0, `Blocking: <n> criteria with no task - approval refused until 0.` and
   one line per scenario or criterion, `Blocking: <what it requires, in plain words> - no task
@@ -228,8 +230,8 @@ outline but no impact analysis, so `details risks` prints the plan's risks alone
 ## Agent return blocks
 
 `sd-spec-architect` ends its return for `TASK = create`, `refine` and `plan` (except a scoped
-re-plan) with one block. Decisions come ranked, most important first; the main thread shows them
-in that order.
+re-plan, or a `needs-input` return with a spec-change flag) with one block. Decisions come ranked,
+most important first; the main thread shows them in that order.
 
 ```text
 GATE_BRIEF

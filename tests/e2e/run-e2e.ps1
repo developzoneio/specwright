@@ -1457,8 +1457,79 @@ function Invoke-OutputAssertionSelfCheck {
     return $allOk
 }
 
+function Get-FileBody {
+    # A markdown file's text after its YAML frontmatter block, with LF line
+    # ends and no trailing blank lines. A file with no frontmatter is all body.
+    param([string]$Path)
+    $text = [System.IO.File]::ReadAllText($Path).Replace("`r`n", "`n")
+    $m = [regex]::Match($text, '\A---\n.*?\n---\n', [System.Text.RegularExpressions.RegexOptions]::Singleline)
+    if ($m.Success) { $text = $text.Substring($m.Length) }
+    return $text.TrimEnd()
+}
+
+function Test-FileBodyUnchanged {
+    # file-body-unchanged (SW-135): the workspace file's body equals the body
+    # the scenario's workspace/ overlay seeded at the same path. Frontmatter is
+    # not compared: a workflow may move `status`. A missing file on either side
+    # fails, never passes empty.
+    param($Assertion, [string]$Workspace, [string]$ScenarioDir)
+    if ([string]::IsNullOrEmpty($ScenarioDir)) { Write-Info 'no scenario directory to read the seed from'; return $false }
+    $seed = Join-Path $ScenarioDir 'workspace' $Assertion.path
+    $now = Join-Path $Workspace $Assertion.path
+    foreach ($p in @($seed, $now)) {
+        if ((Test-Path -LiteralPath $p -PathType Leaf) -eq $false) { Write-Info "not found: $p"; return $false }
+    }
+    $seedLines = (Get-FileBody -Path $seed).Split("`n")
+    $nowLines = (Get-FileBody -Path $now).Split("`n")
+    for ($i = 0; $i -lt [Math]::Max($seedLines.Count, $nowLines.Count); $i++) {
+        $a = if ($i -lt $seedLines.Count) { $seedLines[$i] } else { '<end of file>' }
+        $b = if ($i -lt $nowLines.Count) { $nowLines[$i] } else { '<end of file>' }
+        if ($a -cne $b) { Write-Info "body line $($i + 1) differs: seeded '$a', now '$b'"; return $false }
+    }
+    return $true
+}
+
+function Invoke-FileBodySelfCheck {
+    # -SelfTest, offline (SW-135): file-body-unchanged against files built here.
+    $seed = "---`nid: X`nstatus: approved`n---`n`n# Title`n`n- one`n"
+    $cases = @(
+        @{ Name = 'identical'; Seed = $seed; Now = $seed; Expect = $true }
+        @{ Name = 'frontmatter only'; Seed = $seed; Now = $seed.Replace('approved', 'in-progress'); Expect = $true }
+        @{ Name = 'line ends only'; Seed = $seed; Now = $seed.Replace("`n", "`r`n"); Expect = $true }
+        @{ Name = 'changed line'; Seed = $seed; Now = $seed.Replace('- one', '- two'); Expect = $false }
+        @{ Name = 'case change'; Seed = $seed; Now = $seed.Replace('# Title', '# title'); Expect = $false }
+        @{ Name = 'added line'; Seed = $seed; Now = "$seed- two`n"; Expect = $false }
+        @{ Name = 'file deleted'; Seed = $seed; Now = $null; Expect = $false }
+        @{ Name = 'no seed'; Seed = $null; Now = $seed; Expect = $false }
+    )
+    $allOk = $true
+    $root = New-EmptyTempDir -Prefix 'sd-e2e-file-body-selftest'
+    try {
+        foreach ($c in $cases) {
+            $dir = Join-Path $root $c.Name
+            $ws = Join-Path $dir 'ws'
+            $scenario = Join-Path $dir 'scenario'
+            New-Item -ItemType Directory -Path $ws -Force | Out-Null
+            New-Item -ItemType Directory -Path (Join-Path $scenario 'workspace') -Force | Out-Null
+            if ($null -ne $c.Seed) { [System.IO.File]::WriteAllText((Join-Path $scenario 'workspace' 'a.md'), $c.Seed) }
+            if ($null -ne $c.Now) { [System.IO.File]::WriteAllText((Join-Path $ws 'a.md'), $c.Now) }
+            $assertion = [pscustomobject]@{ type = 'file-body-unchanged'; path = 'a.md' }
+            $got = Test-OneAssertion -Assertion $assertion -Workspace $ws -Run $null -FakeHome '' -ScenarioDir $scenario
+            if ($got -eq $c.Expect) {
+                Write-Ok "self-test: file-body-unchanged [$($c.Name)] : $($c.Expect), as expected"
+            } else {
+                Write-Bad "self-test: file-body-unchanged [$($c.Name)] : expected $($c.Expect), got $got"
+                $allOk = $false
+            }
+        }
+    } finally {
+        Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    return $allOk
+}
+
 function Test-OneAssertion {
-    param($Assertion, [string]$Workspace, $Run, [string]$FakeHome)
+    param($Assertion, [string]$Workspace, $Run, [string]$FakeHome, [string]$ScenarioDir)
     $type = $Assertion.type
     switch ($type) {
         'file-exists' {
@@ -1480,6 +1551,9 @@ function Test-OneAssertion {
             if (-not (Test-Path -LiteralPath $p)) { return $true }
             $content = Get-Content -LiteralPath $p -Raw
             return ($content -notmatch $Assertion.pattern)
+        }
+        'file-body-unchanged' {
+            return (Test-FileBodyUnchanged -Assertion $Assertion -Workspace $Workspace -ScenarioDir $ScenarioDir)
         }
         'output-contains' {
             $text = if ($Run.Result -and $Run.Result.result) { [string]$Run.Result.result } else { $Run.Stdout }
@@ -1539,6 +1613,7 @@ function Get-AssertionLabel {
         'file-not-exists'  { return "file-not-exists: $($Assertion.path)" }
         'file-matches'     { return "file-matches: $($Assertion.path) ~= $($Assertion.pattern)" }
         'file-not-matches' { return "file-not-matches: $($Assertion.path) !~ $($Assertion.pattern)" }
+        'file-body-unchanged' { return "file-body-unchanged: $($Assertion.path)" }
         'output-contains'  { return "output-contains: $($Assertion.value)" }
         'output-matches'   { return "output-matches: $($Assertion.pattern)" }
         'output-not-matches' { return "output-not-matches: $($Assertion.pattern)" }
@@ -1674,7 +1749,8 @@ function Invoke-Scenario {
             $label = Get-AssertionLabel -Assertion $a
             $ok = $false
             try {
-                $ok = Test-OneAssertion -Assertion $a -Workspace $ws -Run $run -FakeHome $fakeHome
+                $ok = Test-OneAssertion -Assertion $a -Workspace $ws -Run $run -FakeHome $fakeHome `
+                    -ScenarioDir $ScenarioDir
             } catch {
                 Write-Bad "$name : $label (error: $($_.Exception.Message))"
                 $scenarioOk = $false
@@ -1818,6 +1894,9 @@ if ($SelfTest) {
     Write-Host ''
     Write-Host '=== e2e self-test: a wildcard assertion path must resolve to exactly one match ==='
     if ((Invoke-PathWildcardSelfCheck) -eq $false) { $allDetected = $false }
+    Write-Host ''
+    Write-Host '=== e2e self-test: file-body-unchanged must ignore frontmatter and catch any body edit, offline ==='
+    if ((Invoke-FileBodySelfCheck) -eq $false) { $allDetected = $false }
     Write-Host ''
     Write-Host '=== e2e self-test: harness must DETECT a removed or malformed guard ==='
     foreach ($mutation in $guardMutations) {

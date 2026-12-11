@@ -186,6 +186,27 @@ implementer added, per **sd-gate-brief**, and shows it verbatim. The brief takes
    here). Tasks sharing a batch number must have disjoint file sets and no `Depends on` /
    `Conflicts with` relationship.
 
+### Plan revision (`refine` at Gate 4)
+
+Runs on `refine <feedback>` at Gate 4 (SW-135, ADR 0039). The plan on disk is revised with the
+feedback, never written again from scratch.
+
+1. Invoke `sd-spec-architect` (model: default, or as resolved by Phase 4 step 0, applied again for this
+   call) with:
+   - `TASK = plan`
+   - `SPEC = .specs/REF-<slug>-<YYYYMMDD>/00-spec.md`
+   - `IMPACT = .specs/REF-<slug>-<YYYYMMDD>/03-decisions.md`
+   - `MODE = refactor`
+   - `PLAN_FEEDBACK = <the user's feedback, verbatim>`
+2. When it returns `needs-input` with a **spec-change** flag, it wrote nothing: the feedback cannot
+   be carried out under the spec as it is. Apply that change and no other - never hand the plan
+   feedback itself to this call, which would turn it into a spec edit:
+   invoke `sd-spec-architect` with `TASK = refine`, `SPEC = .specs/REF-<slug>-<YYYYMMDD>/00-spec.md`,
+   `FEEDBACK = <the spec change the architect named>`. Then run step 1 again with the same feedback.
+   Once only: if the flag comes back, stop revising and name the spec change it still asks for in
+   one line before the gate is presented.
+3. Present Gate 4 again as a new brief section. The batch rule of Phase 4 step 2 still holds.
+
 ### ⛔ Gate 4 - Plan approval
 
 STOP. The main thread writes the Gate 4 brief to `.specs/REF-<slug>-<YYYYMMDD>/gate-briefs.md`
@@ -195,9 +216,7 @@ per **sd-gate-brief**, then shows it verbatim. Ask:
 > Approve plan with <N> batches? (yes / refine <feedback> / details <target> / abort)
 
 - `yes` -> status=`in-progress`, update index, proceed.
-- `refine <feedback>` -> invoke `sd-spec-architect` with `TASK = refine`,
-  `SPEC = .specs/REF-<slug>-<YYYYMMDD>/00-spec.md`, `FEEDBACK = <user feedback>`, then re-plan
-  through Phase 4.
+- `refine <feedback>` -> run **Plan revision** above with the feedback.
 - `details <target>` -> print what the target names per **sd-gate-brief**, then ask again.
 - `abort` -> status=`archived`, exit.
 

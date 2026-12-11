@@ -398,6 +398,28 @@ the same question; the empty-diff proof is never skipped.
    Gate 4. Any line the user reads about this step names a criterion by what it requires, never by
    its `AC-` ID (**sd-gate-brief**, "User-facing text").
 
+### Plan revision (`refine` at Gate 4)
+
+Runs on `refine <feedback>` at Gate 4 (SW-135, ADR 0039). The plan on disk is revised with the
+feedback, never written again from scratch.
+
+1. Invoke `sd-spec-architect` (model: default, or as resolved by Phase 6 step 2, applied again for this
+   call) with:
+   - `TASK = plan`
+   - `SPEC = .specs/PORT-<slug>-<YYYYMMDD>/00-spec.md`
+   - `IMPACT = .specs/PORT-<slug>-<YYYYMMDD>/03-decisions.md`
+   - `PLAN_FEEDBACK = <the user's feedback, verbatim>` - `UNCOVERED` is never passed in this call.
+2. When it returns `needs-input` with a **spec-change** flag, it wrote nothing: the feedback cannot
+   be carried out under the spec as it is. Apply that change and no other - never hand the plan
+   feedback itself to this call, which would turn it into a spec edit:
+   invoke `sd-spec-architect` with `TASK = refine`, `SPEC = .specs/PORT-<slug>-<YYYYMMDD>/00-spec.md`,
+   `FEEDBACK = <the spec change the architect named>`. Then run step 1 again with the same feedback.
+   Once only: if the flag comes back, stop revising and name the spec change it still asks for in
+   one line before the gate is presented.
+3. After every revision, run the planning-defect check of Phase 6 step 3 and the coverage count of
+   Phase 6 step 5; when the spec changed, recompute the metric of Phase 6 step 1 too. Then present
+   Gate 4 again as a new brief section.
+
 ### ⛔ Gate 4 - Plan approval
 
 STOP. The main thread writes the Gate 4 brief to `.specs/PORT-<slug>-<YYYYMMDD>/gate-briefs.md` from the
@@ -411,7 +433,7 @@ architect's `GATE_BRIEF` block, the port decompose metric of step 1 with its ver
   **sd-gate-brief**, refuse it in one line that names
   each uncovered criterion in plain words, then ask again: the plan is incomplete, and `refine` is
   how it gets a covering task.
-- `refine <feedback>` -> invoke `sd-spec-architect` with `TASK = refine`, `SPEC = .specs/PORT-<slug>-<YYYYMMDD>/00-spec.md`, `FEEDBACK = <user feedback>`. Loop. The next pass is a new brief section.
+- `refine <feedback>` -> run **Plan revision** above with the feedback.
 - `details <target>` -> print what the target names per **sd-gate-brief**, then ask again.
 - `abort` -> stop the workflow. Leave the spec at status `approved`.
 
