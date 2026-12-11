@@ -1,0 +1,18 @@
+{
+  "spec": {
+    "dir": ".specs",
+    "indexFile": ".specs/index.md",
+    "prefixes": {
+      "feature": "my.story",
+      "bug": "BUG",
+      "other": "FEAT"
+    }
+  },
+  "paths": {
+    "protected": [
+      ".specs/constitution.md",
+      ".specs/index.md",
+      "LICENSE"
+    ]
+  }
+}

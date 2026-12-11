@@ -2,7 +2,7 @@
 # specwright: PreToolUse hook - spec-gate (bash).
 #
 # Decides whether an Edit / Write / MultiEdit is allowed:
-#   - Spec index        -> FEAT- done needs a passing /sd:verify (Rule 0); an
+#   - Spec index        -> feature row done needs a passing /sd:verify (Rule 0); an
 #                          edit that is only legal status transitions / new
 #                          draft rows is allowed (Rule 0b, SW-75).
 #   - Protected paths   -> otherwise always block.
@@ -174,6 +174,35 @@ resolve_spec_prefixes() {
 }
 
 spec_prefixes="$(resolve_spec_prefixes)"
+
+# The single `feature` prefix, which Rule 0, Rule 0b and the complexity-split
+# metric are scoped to (SW-136). FEAT when the key is absent or the declared
+# value fails the shape check. Mirrors Get-SpecPrefixValue in spec-gate.ps1.
+# Resolved only for an index edit (see Rule 0), to keep the jq fork off every
+# other edit.
+feature_prefix="FEAT"
+
+resolve_feature_prefix() {
+    local p
+    p="$(printf '%s' "${config_json}" | jq -r '.spec.prefixes.feature // empty' 2>/dev/null)"
+    p="${p%$'\r'}"
+    if [[ "${p}" =~ ^[A-Z][A-Z0-9]{1,9}$ ]]; then
+        printf '%s' "${p}"
+    else
+        printf 'FEAT'
+    fi
+}
+
+# Prints the first feature ID of each `done` table line on stdin, sorted and
+# unique. The prefix is regex-escaped even though the shape check admits only
+# [A-Z0-9], so loosening that check cannot widen this pattern.
+extract_done_feature_ids() {
+    grep -E '\|[[:space:]]*done[[:space:]]*\|' 2>/dev/null \
+        | awk -v prefix="${feature_prefix}" '
+            BEGIN { gsub(/[^A-Za-z0-9]/, "\\\\&", prefix); pattern = prefix "-[A-Za-z0-9_-]+" }
+            match($0, pattern) { print substr($0, RSTART, RLENGTH) }' \
+        | tr -d '\r' | LC_ALL=C sort -u
+}
 
 # --- path helpers -------------------------------------------------------------
 
@@ -707,7 +736,7 @@ emit_transition_metric() {
 }
 
 # --- spec_transition: general lifecycle scan (read-only, all 5 prefixes x any status) ---
-# Deliberately a SEPARATE scan from the FEAT-/done-only `pending_done`
+# Deliberately a SEPARATE scan from the feature/done-only `pending_done`
 # extraction inside Rule 0 below: that one backs a live gate decision (see its
 # Rule 0 scope comment) and must not be refactored into this one, which only
 # feeds the observational spec_transition metric. Row shape is
@@ -809,7 +838,7 @@ emit_transition_metrics() {
 # would assert a split that did not happen - never add a call site here on a
 # block/deny path.
 #
-# Scoped to FEAT- parents only: Gate Complexity decompose is a /sd:feature
+# Scoped to feature-prefix parents only: Gate Complexity decompose is a /sd:feature
 # mechanism (commands/feature.md Face B); BUG-/REF-/PERF-/RCA- rows can never
 # go through it, so matching their prefix too would only add false-positive
 # surface for coincidental id-prefix collisions with no corresponding
@@ -836,7 +865,7 @@ emit_complexity_split_metrics() {
         id="${transition_id[$i]}"
         [[ "${transition_phase[$i]}" == "archived" ]] || continue
         case "${id}" in
-            FEAT-*) ;;
+            "${feature_prefix}-"*) ;;
             *) continue ;;
         esac
         child_found=0
@@ -855,14 +884,15 @@ emit_complexity_split_metrics() {
 # verified close-out is allowed through the protected-path rule. Any other
 # direct index edit falls through to Rule 1. Mirrors spec-gate.ps1 Rule 0.
 #
-# Scope: FEAT- rows only. Bug/refactor/perf/rca workflows do not produce
+# Scope: feature rows only - IDs under spec.prefixes.feature, default FEAT
+# (SW-136). Bug/refactor/perf/rca workflows do not produce
 # 02-tasks.md and never run /sd:verify, so gating them here would hard-STOP
-# their close-out at VF002 with no way through. Non-FEAT rows fall through to
+# their close-out at VF002 with no way through. Non-feature rows fall through to
 # Rule 0b, which allows their `in-progress -> done` like any other legal
 # status transition (SW-75) - until their workflows integrate /sd:verify
 # (follow-up spec).
 #
-# Bundled-edit limitation: when every newly-done FEAT row in the pending edit
+# Bundled-edit limitation: when every newly-done feature row in the pending edit
 # has a passing artifact, the WHOLE edit is allowed - including any unrelated
 # row changes bundled into the same Write/Edit/MultiEdit. This hook inspects
 # only the done-transition lines, not a full diff, so a bundled edit could in
@@ -882,6 +912,7 @@ index_rel_lower="$(to_lower "${index_rel_norm}")"
 # gate decision, only records whatever decision is ultimately reached below);
 # left empty whenever this edit is not to the index file.
 if [[ "${rel_lower}" == "${index_rel_lower}" ]]; then
+    feature_prefix="$(resolve_feature_prefix)"
     collect_spec_transitions
 fi
 
@@ -899,19 +930,14 @@ if [[ "${verify_gate}" == "true" && "${rel_lower}" == "${index_rel_lower}" ]]; t
         # a `grep -o` here would emit every id on the line, including one that
         # is merely mentioned in a title (e.g. "Follow-up to BUG-002"), which
         # would wrongly fold an unrelated spec into the transition set.
-        # FEAT- only (see Rule 0 scope comment above): DELIBERATELY narrower
-        # than Rule 3's in-progress scan below.
-        pending_done="$(printf '%s' "${fragments}" \
-            | grep -E '\|[[:space:]]*done[[:space:]]*\|' 2>/dev/null \
-            | awk 'match($0, /FEAT-[A-Za-z0-9_-]+/) { print substr($0, RSTART, RLENGTH) }' \
-            | tr -d '\r' | LC_ALL=C sort -u)"
+        # Feature rows only (see Rule 0 scope comment above): DELIBERATELY
+        # narrower than Rule 3's in-progress scan below.
+        pending_done="$(printf '%s' "${fragments}" | extract_done_feature_ids)"
         # IDs the on-disk index already records as done (not a transition).
         # Same first-match-per-line extraction as above.
         already_done=""
         if [[ -f "${index_path}" ]]; then
-            already_done="$(grep -E '\|[[:space:]]*done[[:space:]]*\|' "${index_path}" 2>/dev/null \
-                | awk 'match($0, /FEAT-[A-Za-z0-9_-]+/) { print substr($0, RSTART, RLENGTH) }' \
-                | tr -d '\r' | LC_ALL=C sort -u)"
+            already_done="$(extract_done_feature_ids < "${index_path}")"
         fi
 
         transition_ids=""
@@ -985,7 +1011,7 @@ fi
 # The post-edit file is rebuilt (Write content, or Edit/MultiEdit literal
 # replacement applied to the on-disk file) and compared row-by-row with each
 # row's Status cell masked, so a change riding along with a legal transition
-# cannot slip through (unlike Rule 0's fragment scan). A FEAT- row moving to
+# cannot slip through (unlike Rule 0's fragment scan). A feature row moving to
 # `done` is NOT an edge here: Rule 0 owns it (verify artifact required), and
 # with verifyGate off it stays blocked by Rule 1 exactly as before.
 #
@@ -995,7 +1021,8 @@ fi
 # when the edit is not a pure legal transition.
 index_transition_changes() {
     [[ -f "${index_path}" ]] || return 0
-    printf '%s' "${input}" | jq -r --rawfile old "${index_path}" --arg prefixes "${spec_prefixes}" '
+    printf '%s' "${input}" | jq -r --rawfile old "${index_path}" --arg prefixes "${spec_prefixes}" \
+        --arg feature "${feature_prefix}" '
         def norm: gsub("\r\n"; "\n");
         def lines: ltrimstr("﻿") | norm | split("\n") | map(rtrimstr("\r"));
         def trimws: gsub("^[ \t]+|[ \t]+$"; "");
@@ -1050,7 +1077,7 @@ index_transition_changes() {
                 | if $omask != $nmask or ($chg | length) == 0 then empty
                   elif any($chg[];
                         if .from == "-" then (.to | IN("draft", "approved")) | not
-                        elif (.id | startswith("FEAT-")) and .to == "done" then true
+                        elif (.id | startswith($feature + "-")) and .to == "done" then true
                         else ((.from + ">" + .to) | IN(edges[])) | not end) then empty
                   else $chg[] | "\(.id)\t\(.from)\t\(.to)" end
               end

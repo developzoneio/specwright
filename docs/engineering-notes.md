@@ -64,10 +64,10 @@ drift the harness exists to catch.
 ### The harness proves agreement, not correctness
 
 A golden is written by a person, and when both implementations share a wrong assumption the golden
-usually encodes it too. Undotted `paths.protected` entries, `\\?\` paths and the hardcoded `FEAT-`
-prefix (see [Open follow-ups](#open-follow-ups)) all pass the suite this way. For a security rule,
-write the golden from the intended behaviour, not from what the hooks currently do, and add at
-least one adversarial case per rule.
+usually encodes it too. Undotted `paths.protected` entries and `\\?\` paths (see
+[Open follow-ups](#open-follow-ups)) pass the suite this way, as the hardcoded `FEAT-` prefix did
+until SW-136. For a security rule, write the golden from the intended behaviour, not from what the
+hooks currently do, and add at least one adversarial case per rule.
 
 ### Keep fixtures exercising the defaults
 
@@ -119,7 +119,6 @@ or rule rather than a line number so they survive edits.
 
 | Item | Where | Effect |
 |---|---|---|
-| Rule 0 and Rule 0b match a literal `FEAT-` instead of the configured `spec.prefixes.feature` | `spec-gate.{ps1,sh}`, Rule 0 done-ID extraction and Rule 0b; the configured `$featurePrefix` is read but not used there | With a custom feature prefix, an `in-progress -> done` move is a legal Rule 0b edge, so the verify gate is silently off. Both impls agree, so the harness cannot see it |
 | The harness compares canonical JSON with `-eq` | `run-conformance.ps1`, the `$match` line | A case-only drift in a reason string passes. Use `-ceq` |
 
 ### `spec-gate` path handling
@@ -139,7 +138,7 @@ or rule rather than a line number so they survive edits.
 
 | Item | Effect |
 |---|---|
-| `/sd:verify` is wired into `/sd:feature` and `/sd:port` only; bug, refactor, perf and rca close-outs never run it, and the hook rule stays FEAT-only | The "done needs evidence" guarantee covers two workflows. `/sd:refactor` is closest - it already has `02-tasks.md` |
+| `/sd:verify` is wired into `/sd:feature` and `/sd:port` only; bug, refactor, perf and rca close-outs never run it, and the hook rule stays feature-only | The "done needs evidence" guarantee covers two workflows. `/sd:refactor` is closest - it already has `02-tasks.md` |
 | `06-verify.md` is self-attested: `.specs/` is allow-listed, so the artifact can be written directly | `docs/usage.md` says the hook "blocks" close-out without saying the evidence is unsigned. Either document the limit or sign the artifact |
 
 ### Test coverage

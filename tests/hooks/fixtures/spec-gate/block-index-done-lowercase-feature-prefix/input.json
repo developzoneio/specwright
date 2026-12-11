@@ -1,0 +1,1 @@
+{"tool_name": "Edit", "cwd": "{{CWD}}", "tool_input": {"file_path": "{{CWD}}/.specs/index.md", "old_string": "| story-1 | feature | in-progress | Demo |", "new_string": "| story-1 | feature | done | Demo |"}}

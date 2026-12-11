@@ -6,7 +6,7 @@
 .DESCRIPTION
     Reads Claude Code hook JSON from stdin. If the tool is Edit / Write /
     MultiEdit, the hook decides whether the edit is allowed:
-      - Edits to the spec index: a FEAT- row -> done needs a passing
+      - Edits to the spec index: a feature row -> done needs a passing
         /sd:verify artifact (Rule 0); an edit that is only legal status
         transitions / new draft rows is allowed (Rule 0b, SW-75).
       - Other edits to paths listed under paths.protected -> ALWAYS blocked.
@@ -126,7 +126,8 @@ function Get-ProjectConfig {
 # ^[A-Z][A-Z0-9]{1,9}$ is dropped silently and the built-in default is used
 # only if NOTHING declared validates - a config with one bad entry among
 # good ones still uses the good ones. Must stay in sync with
-# resolve_spec_prefixes in spec-gate.sh.
+# resolve_spec_prefixes in spec-gate.sh, so the check is -cmatch: a lowercase
+# prefix is invalid in both twins.
 $script:DefaultSpecPrefixes = @('FEAT','BUG','REF','PERF','RCA','PORT')
 
 function Get-SpecPrefixAlternation {
@@ -139,7 +140,7 @@ function Get-SpecPrefixAlternation {
     $valid = New-Object System.Collections.Generic.List[string]
     foreach ($prop in $raw.PSObject.Properties) {
         $val = [string]$prop.Value
-        if ($val -match '^[A-Z][A-Z0-9]{1,9}$') {
+        if ($val -cmatch '^[A-Z][A-Z0-9]{1,9}$') {
             $valid.Add($val)
         }
     }
@@ -149,15 +150,15 @@ function Get-SpecPrefixAlternation {
     return ($valid -join '|')
 }
 
-# Single-prefix lookup (used by Write-ComplexitySplitMetrics, which is
-# deliberately scoped to the 'feature' prefix only - see that function's
-# comment). Falls back to $DefaultValue when the key is absent or the
-# declared value fails the same shape check as Get-SpecPrefixAlternation.
+# Single-prefix lookup for the 'feature' prefix, which Rule 0, Rule 0b and
+# Write-ComplexitySplitMetrics are deliberately scoped to (SW-136). Falls back
+# to $DefaultValue when the key is absent or the declared value fails the same
+# shape check as Get-SpecPrefixAlternation.
 function Get-SpecPrefixValue {
     param([object]$Config, [string]$Key, [string]$DefaultValue)
     try {
         $val = $Config.spec.prefixes.$Key
-        if ($val -and ([string]$val -match '^[A-Z][A-Z0-9]{1,9}$')) {
+        if ($val -and ([string]$val -cmatch '^[A-Z][A-Z0-9]{1,9}$')) {
             return [string]$val
         }
     } catch { }
@@ -356,12 +357,16 @@ function Get-InProgressSpecs {
 function Get-DoneTransitionIds {
     param(
         [object]$HookInput,
-        [string]$IndexPath
+        [string]$IndexPath,
+        [string]$FeaturePrefix = 'FEAT'
     )
     # IDs that the pending edit marks as done but that the on-disk index does
     # not yet record as done. Fragments are the tool-specific NEW content.
-    # FEAT- only (see Rule 0 comment below): the id extraction here is
-    # DELIBERATELY narrower than Rule 3's in-progress scan.
+    # Feature rows only (see Rule 0 comment below): the id extraction here is
+    # DELIBERATELY narrower than Rule 3's in-progress scan. -cmatch, like the
+    # awk match in spec-gate.sh: a title word such as "story-points" is not an
+    # ID under the prefix STORY.
+    $idPattern = [regex]::Escape($FeaturePrefix) + '-[A-Za-z0-9_\-]+'
     $fragments = New-Object System.Collections.Generic.List[string]
     try {
         $tool = $HookInput.tool_name
@@ -384,7 +389,7 @@ function Get-DoneTransitionIds {
     if (Test-Path -LiteralPath $IndexPath) {
         try {
             foreach ($line in (Get-Content -LiteralPath $IndexPath -Encoding UTF8 -ErrorAction Stop)) {
-                if ($line -match '\|\s*done\s*\|' -and $line -match 'FEAT-[A-Za-z0-9_\-]+') {
+                if ($line -match '\|\s*done\s*\|' -and $line -cmatch $idPattern) {
                     [void]$alreadyDone.Add($Matches[0])
                 }
             }
@@ -394,7 +399,7 @@ function Get-DoneTransitionIds {
     $result = New-Object System.Collections.Generic.List[string]
     foreach ($frag in $fragments) {
         foreach ($line in ($frag -split "`n")) {
-            if ($line -match '\|\s*done\s*\|' -and $line -match 'FEAT-[A-Za-z0-9_\-]+') {
+            if ($line -match '\|\s*done\s*\|' -and $line -cmatch $idPattern) {
                 $id = $Matches[0]
                 if (-not $alreadyDone.Contains($id) -and -not $result.Contains($id)) {
                     $result.Add($id) | Out-Null
@@ -414,7 +419,7 @@ function Get-SpecStatusTransitions {
     # Read-only, general-purpose lifecycle scan (all configured prefixes x all
     # 5 statuses) that backs the observational spec_transition metric. This is
     # DELIBERATELY a separate function from Get-DoneTransitionIds above - that
-    # one is FEAT-/done-only and backs the live Rule 0 gate decision (see its
+    # one is feature/done-only and backs the live Rule 0 gate decision (see its
     # Rule 0 scope comment). Folding the two together would make a future
     # edit to either accidentally change the other's behavior.
     $result = New-Object System.Collections.Generic.List[object]
@@ -534,7 +539,7 @@ function Get-PostEditIndexText {
 # pending index edit is a pure legal transition, else an empty list. See the
 # Rule 0b comment at the call site for what "pure legal transition" means.
 function Test-IndexTransitionEdit {
-    param([object]$HookInput, [string]$IndexPath, [string]$Prefixes)
+    param([object]$HookInput, [string]$IndexPath, [string]$Prefixes, [string]$FeaturePrefix = 'FEAT')
     $empty = New-Object System.Collections.Generic.List[object]
     try {
         if (-not (Test-Path -LiteralPath $IndexPath)) { return ,$empty }
@@ -586,7 +591,7 @@ function Test-IndexTransitionEdit {
         foreach ($c in $changes) {
             if ($c.From -ceq '-') {
                 if (@('draft', 'approved') -cnotcontains $c.To) { return ,$empty }
-            } elseif ($c.Id.StartsWith('FEAT-', [System.StringComparison]::Ordinal) -and $c.To -ceq 'done') {
+            } elseif ($c.Id.StartsWith("$FeaturePrefix-", [System.StringComparison]::Ordinal) -and $c.To -ceq 'done') {
                 return ,$empty
             } elseif ($edges -cnotcontains ($c.From + '>' + $c.To)) {
                 return ,$empty
@@ -770,7 +775,7 @@ function Write-TransitionMetrics {
 # would assert a split that did not happen - never add a call site here on a
 # block/deny path.
 #
-# Scoped to FEAT- parents only: Gate Complexity decompose is a /sd:feature
+# Scoped to feature-prefix parents only: Gate Complexity decompose is a /sd:feature
 # mechanism (commands/feature.md Face B); BUG-/REF-/PERF-/RCA- rows can never
 # go through it, so matching their prefix too would only add false-positive
 # surface for coincidental id-prefix collisions with no corresponding
@@ -1217,14 +1222,15 @@ if ($isShell) {
 # a passing /sd:verify artifact; a verified close-out is allowed through the
 # protected-path rule. Any other direct index edit falls through to Rule 1.
 #
-# Scope: FEAT- rows only. Bug/refactor/perf/rca workflows do not produce
+# Scope: feature rows only - IDs under spec.prefixes.feature, default FEAT
+# (SW-136). Bug/refactor/perf/rca workflows do not produce
 # 02-tasks.md and never run /sd:verify, so gating them here would hard-STOP
-# their close-out at VF002 with no way through. Non-FEAT rows fall through to
+# their close-out at VF002 with no way through. Non-feature rows fall through to
 # Rule 0b, which allows their in-progress -> done like any other legal
 # status transition (SW-75) - until their workflows integrate /sd:verify
 # (follow-up spec).
 #
-# Bundled-edit limitation: when every newly-done FEAT row in the pending edit
+# Bundled-edit limitation: when every newly-done feature row in the pending edit
 # has a passing artifact, the WHOLE edit is allowed - including any unrelated
 # row changes bundled into the same Write/Edit/MultiEdit. This hook inspects
 # only the done-transition lines, not a full diff, so a bundled edit could in
@@ -1260,7 +1266,7 @@ if ([string]::Equals($rel, $indexRel, [System.StringComparison]::OrdinalIgnoreCa
 
 if ($verifyGateOn -and [string]::Equals($rel, $indexRel, [System.StringComparison]::OrdinalIgnoreCase)) {
     $indexAbs = Join-Path $projectRoot $indexRel
-    $doneIds = Get-DoneTransitionIds -HookInput $hookInput -IndexPath $indexAbs
+    $doneIds = Get-DoneTransitionIds -HookInput $hookInput -IndexPath $indexAbs -FeaturePrefix $featurePrefix
     if ($doneIds.Count -gt 0) {
         $missing = New-Object System.Collections.Generic.List[string]
         foreach ($id in $doneIds) {
@@ -1316,11 +1322,11 @@ if ($verifyGateOn -and [string]::Equals($rel, $indexRel, [System.StringCompariso
 # Status cell - and nothing else - moves along a workflow edge. Anything else
 # (title/date change, deleted or reordered row, header change, illegal jump)
 # falls through to Rule 1. The post-edit file is rebuilt and compared with
-# each row's Status cell masked, so a bundled change cannot ride along. A FEAT-
+# each row's Status cell masked, so a bundled change cannot ride along. A feature
 # row moving to done is not an edge here: Rule 0 owns it, and with verifyGate
 # off it stays blocked by Rule 1 as before. Mirrors spec-gate.sh Rule 0b.
 if ([string]::Equals($rel, $indexRel, [System.StringComparison]::OrdinalIgnoreCase)) {
-    $indexChanges = Test-IndexTransitionEdit -HookInput $hookInput -IndexPath (Join-Path $projectRoot $indexRel) -Prefixes $specPrefixes
+    $indexChanges = Test-IndexTransitionEdit -HookInput $hookInput -IndexPath (Join-Path $projectRoot $indexRel) -Prefixes $specPrefixes -FeaturePrefix $featurePrefix
     if ($indexChanges.Count -gt 0) {
         # Record the transitions from Rule 0b's own diff, not the fragment
         # scan: a workflow edit that rewrites only the Status cell (old
