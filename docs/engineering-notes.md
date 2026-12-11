@@ -115,12 +115,6 @@ LC_ALL=C.UTF-8 grep -nP "[^\x00-\x7F]" hooks/powershell/*.ps1 install/*.ps1
 Each row was re-checked against the current hook code on 2026-11-27. Locations name the function
 or rule rather than a line number so they survive edits.
 
-### Worth a ticket first
-
-| Item | Where | Effect |
-|---|---|---|
-| The harness compares canonical JSON with `-eq` | `run-conformance.ps1`, the `$match` line | A case-only drift in a reason string passes. Use `-ceq` |
-
 ### `spec-gate` path handling
 
 | Item | Effect |
