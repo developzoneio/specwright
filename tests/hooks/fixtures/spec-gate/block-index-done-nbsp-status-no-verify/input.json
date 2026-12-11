@@ -1,0 +1,1 @@
+{"tool_name":"Edit","cwd":"{{CWD}}","tool_input":{"file_path":"{{CWD}}/.specs/index.md","old_string":"FEAT-001 | feature | in-progress | Demo feature |","new_string":"FEAT-001 | feature |\u00a0done\u00a0| Demo feature |"}}

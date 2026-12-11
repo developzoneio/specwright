@@ -196,11 +196,19 @@ resolve_feature_prefix() {
 # Prints the first feature ID of each `done` table line on stdin, sorted and
 # unique. The prefix is regex-escaped even though the shape check admits only
 # [A-Z0-9], so loosening that check cannot widen this pattern.
+# `ws` spells out, as UTF-8 bytes, what \s matches in spec-gate.ps1 (NBSP and
+# the other Unicode spaces included): [[:space:]] is ASCII or locale-dependent,
+# so "|<NBSP>done<NBSP>|" was a done line in one twin only. LC_ALL=C keeps awk
+# on bytes.
 extract_done_feature_ids() {
-    grep -E '\|[[:space:]]*done[[:space:]]*\|' 2>/dev/null \
-        | awk -v prefix="${feature_prefix}" '
-            BEGIN { gsub(/[^A-Za-z0-9]/, "\\\\&", prefix); pattern = prefix "-[A-Za-z0-9_-]+" }
-            match($0, pattern) { print substr($0, RSTART, RLENGTH) }' \
+    LC_ALL=C awk -v prefix="${feature_prefix}" '
+            BEGIN {
+                gsub(/[^A-Za-z0-9]/, "\\\\&", prefix); pattern = prefix "-[A-Za-z0-9_-]+"
+                ws = "([ \t\r\v\f]|\302\205|\302\240|\341\232\200|\342\200[\200-\212\250\251\257]" \
+                     "|\342\201\237|\343\200\200)*"
+                done_cell = "[|]" ws "done" ws "[|]"
+            }
+            $0 ~ done_cell && match($0, pattern) { print substr($0, RSTART, RLENGTH) }' 2>/dev/null \
         | tr -d '\r' | LC_ALL=C sort -u
 }
 

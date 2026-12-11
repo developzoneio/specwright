@@ -124,7 +124,6 @@ or rule rather than a line number so they survive edits.
 | The base-prefix check has no segment boundary (`/ws` matches `/wsx/...`) | Fails closed; not exploitable, but wrong |
 | A bare-string `paths.protected` | bash allows (jq iteration errors, yields nothing); pwsh blocks (`@()` wraps it) |
 | Rule 0 takes the first `FEAT-` ID anywhere on a `done` line, not from the first table cell | A done line whose title names another FEAT ID with a passing artifact allows the whole edit and skips Rule 0b. Fix: anchor to `^\|\s*FEAT-` |
-| `\s` (pwsh) vs `[[:space:]]` (bash) in the Rule 0 line match | Latent divergence on non-ASCII whitespace |
 | A backslash `spec.dir` is not normalized in bash (`index_rel` is, `spec_dir` is not) | Latent; only on true POSIX bash with a Windows-style config |
 | `StartsWith(string)` without a `StringComparison` in pwsh (`'/'` in `spec-gate.ps1`) | Latent culture sensitivity. The same call form is also used in `subagent-retro.ps1`, `handoff-integrity.ps1` and `stop-gate.ps1` (heading prefixes there) |
 
