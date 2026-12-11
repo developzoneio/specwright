@@ -1,0 +1,16 @@
+[
+  { "type": "file-body-unchanged", "path": ".specs/FEAT-e2e-plan-refine/00-spec.md" },
+  { "type": "file-matches", "path": ".specs/FEAT-e2e-plan-refine/00-spec.md", "pattern": "(?m)^status:\\s*approved\\s*$" },
+  { "type": "file-not-exists", "path": ".specs/FEAT-e2e-plan-refine/02-tasks.md" },
+  { "type": "file-matches", "path": ".specs/FEAT-e2e-plan-refine/01-plan.md", "pattern": "(?ms)^## Outline\\s*$.*^\\|\\s*T\\d+\\s*\\|[^\\r\\n]*tests/todo-counts\\.test\\.js" },
+  { "type": "file-not-matches", "path": ".specs/FEAT-e2e-plan-refine/01-plan.md", "pattern": "(?m)^\\|\\s*T\\d+\\s*\\|[^\\r\\n]*tests/todo-service\\.test\\.js" },
+  { "type": "file-matches", "path": ".specs/FEAT-e2e-plan-refine/01-plan.md", "pattern": "(?m)^\\|\\s*T\\d+\\s*\\|[^\\r\\n]*\\bAC-1\\b[^|\\r\\n]*\\|\\s*$" },
+  { "type": "file-matches", "path": ".specs/FEAT-e2e-plan-refine/01-plan.md", "pattern": "(?m)^\\|\\s*T\\d+\\s*\\|[^\\r\\n]*\\bAC-2\\b[^|\\r\\n]*\\|\\s*$" },
+  { "type": "file-matches", "path": ".specs/FEAT-e2e-plan-refine/01-plan.md", "pattern": "Alternative considered: a single `count\\(filter\\)` method - rejected" },
+  { "type": "file-not-matches", "path": ".specs/FEAT-e2e-plan-refine/01-plan.md", "pattern": "(?m)^## Revisions" },
+  { "type": "file-matches", "path": ".specs/FEAT-e2e-plan-refine/gate-briefs.md", "pattern": "(?ms)^## Gate 2 - Plan approval \\(pass 1\\).*^Reply: refine put the tests.*^## Gate 2 - Plan approval \\(pass 2\\).*\\b0 criteria with no task\\b" },
+  { "type": "file-not-matches", "path": ".specs/FEAT-e2e-plan-refine/gate-briefs.md", "pattern": "(?m)^Reply: (yes|unrecognized|refused)\\b" },
+  { "type": "transcript-contains-section", "path": ".specs/FEAT-e2e-plan-refine/gate-briefs.md", "section": "^## Gate " },
+  { "type": "transcript-not-matches", "pattern": "\\b(SC|AC)-\\d+\\b" },
+  { "type": "file-not-matches", "path": "src/application/todo-service.js", "pattern": "countTodos\\s*\\(|countDone\\s*\\(" }
+]

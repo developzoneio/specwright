@@ -70,7 +70,7 @@ read it before filling them. **sd-spec-templates** covers what else the template
 ## Mode 2: `TASK = plan`
 
 Inputs (required): SPEC, IMPACT
-Inputs (optional): MODE, REPLAN_SCOPE, REVISION, STEP, LANE, UNCOVERED
+Inputs (optional): MODE, REPLAN_SCOPE, REVISION, STEP, LANE, UNCOVERED, PLAN_FEEDBACK
 
 Inputs: `SPEC` (path to `00-spec.md`), `IMPACT` (path to `03-decisions.md` from code-explorer), optionally `MODE` (`feature` | `refactor`). A scoped re-plan invocation (see below) passes `REPLAN_SCOPE` and `REVISION` instead of `SPEC`/`IMPACT`. `/sd:feature` passes `STEP` (`outline` | `expand`) to plan in two steps - see "Two-step feature plan" below; with no `STEP` you plan in one step, as `/sd:refactor` does. The S lane of `/sd:feature` passes `STEP = outline` with `LANE = s` and no `IMPACT` (Phase 2 is skipped) - see "S-lane outline" below.
 
@@ -154,6 +154,42 @@ already exists: revise it, never start over.
   criterion you cannot cover without changing the spec is an Open question; name it in your return.
 - `UNCOVERED` is never passed once the plan is approved. After approval, the outline is immutable
   and a coverage gap goes through Gate Re-plan (**sd-replan-loop**).
+- `UNCOVERED` and `PLAN_FEEDBACK` (below) never come in the same call.
+
+### Plan-gate revision (`PLAN_FEEDBACK`)
+
+When the user answers a plan gate with `refine <feedback>`, the main thread invokes Mode 2 again
+with `PLAN_FEEDBACK` = that feedback, verbatim, plus the same `SPEC`, `IMPACT`, `STEP`, `LANE` and
+`MODE` as the call that wrote the plan (`/sd:feature` Gate 2 and Face S of Gate 1, `/sd:port` Gate
+4, `/sd:refactor` Gate 4; ADR 0039). The plan files already exist: read them and revise them,
+never start over. At the complexity face, the decompose proposal the user answered follows the
+feedback as context; return it revised, or dropped if the outline no longer needs a split.
+
+1. **Does the feedback need a spec change?** It does when carrying it out would contradict, add or
+   drop something `00-spec.md` states: a scenario, a criterion, an invariant, a scope line, a port
+   fidelity-table row. Dropping the only work that covers a criterion counts. Splitting, merging,
+   reordering or retitling tasks, moving a file or a test, and choosing another approach do not.
+   When it does, write nothing and return `STATUS = needs-input` with a **spec-change** flag: the
+   part of the feedback that needs it, and the exact change to `00-spec.md`. The main thread runs
+   Mode 3 with that change, then invokes you again with the same `PLAN_FEEDBACK`. Never edit
+   `00-spec.md` yourself.
+2. **Otherwise apply what the feedback asks, and only that.** Leave every row, task block and
+   paragraph it does not reach as it is.
+   - **With `STEP = outline`** (`LANE = s` included): edit `01-plan.md` only. Keep the IDs of the
+     rows that stay.
+   - **With no `STEP`** (a one-step plan): edit `01-plan.md` where the plan prose changes, and only
+     the blocks of `02-tasks.md` that must change. On a refactor spec, tasks that share a
+     `Parallel batch` keep disjoint file sets. On a port spec, every block keeps its snapshot
+     member range and its licensed-deviation list.
+3. **Re-check what the first call checked**: the coverage cross-check, and on a feature spec the
+   "Complexity self-assessment". The revised plan can cross a threshold or come back under one,
+   and with `LANE = s` a breach still follows "Over any limit" in "S-lane outline" below.
+4. When part of the feedback is against a rule (the constitution, the task format), apply the rest
+   and name that part in your return, with the closest allowed alternative.
+
+End with the `GATE_BRIEF` block, as the first call did. The plan is not approved yet, so write no
+`## Revisions` entry and no `Revised-by` field. `PLAN_FEEDBACK` is never passed after approval: from
+then on a plan changes only through Gate Re-plan (**sd-replan-loop**).
 
 ### S-lane outline (`STEP = outline` with `LANE = s`)
 
@@ -293,7 +329,8 @@ text.
 Inputs (required): SPEC, FEEDBACK
 Inputs (optional): none
 
-Inputs: `SPEC` (path), `FEEDBACK` (user's feedback verbatim).
+Inputs: `SPEC` (path), `FEEDBACK` (user's feedback verbatim; from a plan gate, the spec change your
+Mode 2 call named). This mode edits the spec only: feedback on a plan is Mode 2 with `PLAN_FEEDBACK`.
 
 Behavior:
 1. Read the current `00-spec.md`.
@@ -321,7 +358,8 @@ read, and leave out any decision it settles, per the skill's "Plan approval" rul
 field in English per the skill's "User-facing text" rule; the main thread owns the conversation
 language. With `STEP = outline`, the `task:` lines come from the outline rows. For `gate: s-lane`
 nothing is approved yet, so list the spec's decisions and the plan's together; do not drop a
-decision the spec settles. A scoped re-plan and a `STEP = expand` call return no block.
+decision the spec settles. A scoped re-plan, a `STEP = expand` call and a `needs-input` return
+with a spec-change flag return no block.
 
 ---
 

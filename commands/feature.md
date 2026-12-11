@@ -116,7 +116,8 @@ Ask:
   and `index.md`. Two steps, because
   `draft` -> `in-progress` is not a legal transition for spec-gate. Proceed to Phase 3b. One reply
   approves the spec, the outline and every default, shown and collapsed.
-- `refine` -> invoke `sd-spec-architect` with `TASK = refine`, `SPEC = .specs/FEAT-<arg>/00-spec.md`, `FEEDBACK = <user feedback>`. Then run Phase 1S again, because the outline may no longer fit the spec; a breach falls back. The next pass is a new brief section.
+- `refine` -> run **Plan revision** (Phase 3) with the feedback; a breach of the S limits falls back,
+  as in Phase 1S. The next pass is a new brief section.
 - `details <target>` -> print what the target names (`spec`, a task ID, `plan` or `risks`), then ask again.
 - `abort` -> set status=`archived`, exit.
 
@@ -230,6 +231,29 @@ on a resume (SW-90, ADR 0038). The main thread counts and matches, as `/sd:port`
    never by its `SC-` or `AC-` ID, per the "User-facing text" section of **sd-gate-brief**. The IDs
    go only in the `UNCOVERED` input.
 
+### Plan revision (`refine` at a plan gate)
+
+Runs on `refine <feedback>` at Gate 2, on either face, and at Face S of Gate 1 (SW-135, ADR 0039).
+The plan on disk is revised with the feedback, never written again from scratch.
+
+1. Invoke `sd-spec-architect` (model: default, or as resolved by Phase 3a step 0, applied again for
+   this call; always the default on the S lane) with:
+   - `TASK = plan`
+   - `STEP = outline` (left out for a legacy plan with no `## Outline`)
+   - `SPEC = .specs/FEAT-<arg>/00-spec.md`
+   - `IMPACT = .specs/FEAT-<arg>/03-decisions.md` (on the S lane, `LANE = s` in its place)
+   - `PLAN_FEEDBACK = <the user's feedback, verbatim>` - on Face B, followed by the decompose
+     proposal the user answered, marked as context. `UNCOVERED` is never passed in this call.
+2. When it returns `needs-input` with a **spec-change** flag, it wrote nothing: the feedback cannot
+   be carried out under the spec as it is. Apply that change and no other - never hand the plan
+   feedback itself to this call, which would turn it into a spec edit:
+   invoke `sd-spec-architect` with `TASK = refine`, `SPEC = .specs/FEAT-<arg>/00-spec.md`,
+   `FEEDBACK = <the spec change the architect named>`. Its `GATE_BRIEF` block is not used. Then run
+   step 1 again with the same feedback. Once only: if the flag comes back, stop revising and name
+   the spec change it still asks for in one line before the gate is presented.
+3. Present the gate again as a new brief section, on the face the new return calls for. The
+   **Coverage count** runs first, after every revision, as before any presentation.
+
 ### ⛔ Gate 2 - Plan approval (with complexity triage)
 
 STOP. This gate has two faces. Which one you present is decided by the architect's self-assessment
@@ -251,7 +275,7 @@ target, a task ID, `plan` or `risks`) per **sd-gate-brief** and asks the same qu
   4). While `<C>` is above 0, record the reply as refused per **sd-gate-brief**, refuse it in one
   line that names each uncovered criterion in plain words, then ask again: the plan is incomplete,
   and `refine` is how it gets a covering task.
-- `refine` -> invoke `sd-spec-architect` with `TASK = refine`, `SPEC = .specs/FEAT-<arg>/00-spec.md`, `FEEDBACK = <user feedback>`. Loop back through Phase 3a.
+- `refine` -> run **Plan revision** above with the feedback.
 - `details <target>` -> print what the target names, then ask again.
 - `abort` -> set status=`archived`, exit.
 
@@ -288,7 +312,7 @@ If the architect returned a **decompose proposal**, ask:
   partition). Treat as Face A `yes`, and so permitted only when the `uncovered` count is 0 (refused
   as Face A refuses `yes`): set status=`in-progress`, proceed to Phase 3b, whose step 0
   escalates the expansion. Log the no-split decision and its reason to `05-retro.md`.
-- `refine` -> `sd-spec-architect` `TASK = refine`; loop back through Phase 3a and its self-assessment.
+- `refine` -> run **Plan revision** above with the feedback; its self-assessment picks the next face.
 - `details <target>` -> print what the target names, then ask again.
 - `abort` -> set status=`archived`, exit.
 
