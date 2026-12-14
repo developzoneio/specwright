@@ -90,7 +90,11 @@ With `STEP = outline` you write only `01-plan.md` (with `LANE = s`, plus a `## D
 ### `01-plan.md` structure
 
 - Approach: the chosen approach, alternatives considered (one line each) and why, and the
-  critical path in one sentence if `Depends on` does not already make it obvious.
+  critical path in one sentence if `Depends on` does not already make it obvious. When new state
+  or context must reach existing code, run the carrier search of **sd-pattern-discipline** first,
+  starting from the impact map's "Context carriers": every carrier is an alternative, with the
+  reason it is rejected. Treat a design conclusion in `IMPACT` ("cannot", "must") as a claim to
+  check against the cited code, not as a fact.
 - Design decisions: `D<n>` entries, only for decisions the spec does not already settle - omit
   the section entirely when there are none.
 - Risks (what could go wrong, mitigation per risk).
