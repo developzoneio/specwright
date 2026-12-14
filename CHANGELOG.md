@@ -9,6 +9,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-14
+
+### Prompt size report
+`bash scripts/prompt-size-report.sh` against `v1.7.0`: 32 files, net +128908 bytes, 13 `FLAG`
+rows. The new `skills/sd-gate-brief/SKILL.md` (52444 bytes) is not flagged because it is new, and
+it is most of the skills total (+60.7%). `skills/sd-model-escalation/SKILL.md` shrank 64.8% because
+SW-97 split its trigger rows into one file per workflow.
+
+1.7.0 justified all five of its flags and trimmed none. `docs/contract-lint.md` names a second
+release like that as the sign the check has stopped working, so the two files that doubled are
+recorded as trimmed:
+- `commands/feature.md` (+93.1%) - **trimmed**, follow-up SW-140. It has grown in three releases
+  in a row: gate brief, outline-first plan, S lane, batched implementer, coverage count, plan
+  feedback (SW-89 to SW-95, SW-135).
+- `agents/spec-architect.md` (+92.0%) - **trimmed**, follow-up SW-141. Also three releases in a row:
+  a new plan-mode input for each of the same features (`STEP`, `LANE`, `UNCOVERED`,
+  `PLAN_FEEDBACK`).
+
+The other eleven are kept:
+- `commands/port.md` (+42.6%), `commands/refactor.md` (+49.0%), `commands/perf.md` (+33.4%),
+  `commands/bug.md` (+29.5%), `commands/rca.md` (+21.6%) - mostly each workflow's gate brief
+  (SW-96, SW-109 to SW-111), whose questions and option sets must sit at the gate. The shared
+  brief rules live in `sd-gate-brief`. Port adds the pin and snapshot rules (SW-117, SW-123,
+  SW-128), the closing summary shape (SW-126) and the coverage count (SW-134). Refactor and bug
+  add the stop-gate evidence lines (SW-108), and bug adds the traced-reproduction label (SW-127).
+- `skills/sd-atomic-task-format/SKILL.md` (+44.3%) - the lean five-field format (SW-93), the
+  outline row (SW-92), SL069's witness test and the pin re-point task (SW-123). It is the one owner
+  of the task format, so the growth replaced copies elsewhere.
+- `skills/sd-replan-loop/SKILL.md` (+61.6%) - scoped re-plan for outline plans and batches (SW-92,
+  SW-95, SW-105) and port's close-out re-plan (SW-134). It owns the loop for every workflow.
+- `skills/sd-spec-templates/SKILL.md` (+26.6%) - the outline section, lean task block and S-lane
+  layout (SW-92 to SW-94). Templates and their rules change together.
+- `skills/sd-port-fidelity/SKILL.md` (+24.1%) - Gate 6 pinning-test exemption, pin re-point and
+  byte-exact copies (SW-117, SW-123, SW-128). These are port fidelity rules and live nowhere else.
+- `agents/implementer.md` (+17.9%) - the batched same-file task input (SW-95) and lean task fields
+  (SW-93). Watch: it has now grown in three releases in a row.
+- `commands/verify.md` (+29.2%) - reply text without rule IDs (SW-116), Output split by caller
+  (SW-121) and SL069. Small file: +1657 bytes.
+
 ### Added
 - **`/sd:feature` counts criterion coverage before Gate 2 (SW-90, ADR 0038)** - an outline that
   left a scenario or criterion with no task passed Gate 2 and was caught only by `/sd:verify` in
@@ -2478,7 +2517,8 @@ Each hook ships in two flavours:
 - Operating systems: Windows 11 + PowerShell 5.1 / 7.x, macOS 13+, Ubuntu 22.04+.
 - Optional MCP servers: Atlassian, Context7, sequential-thinking, GitNexus, MSSQL, Playwright, Tavily.
 
-[Unreleased]: https://github.com/developzoneio/specwright/compare/v1.7.0...HEAD
+[Unreleased]: https://github.com/developzoneio/specwright/compare/v1.8.0...HEAD
+[1.8.0]: https://github.com/developzoneio/specwright/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/developzoneio/specwright/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/developzoneio/specwright/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/developzoneio/specwright/compare/v1.4.0...v1.5.0
