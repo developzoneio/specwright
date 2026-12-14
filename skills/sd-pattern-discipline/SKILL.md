@@ -1,8 +1,9 @@
 # sd-pattern-discipline
 
 Pattern discovery and adherence rules for specwright. New code must read as if written by the
-team that wrote the surrounding code. Applied by `sd-spec-architect` (authoring `Pattern refs`),
-`sd-implementer` (following them), and `sd-reviewer` (verifying conformance).
+team that wrote the surrounding code. Applied by `sd-spec-architect` (the spec's `## Precedents`
+and the tasks' `Pattern refs`), `sd-code-explorer` (the impact map's precedents), `sd-implementer`
+(following them), and `sd-reviewer` (verifying conformance).
 
 Read the section matching your role. The core rule applies to everyone.
 
@@ -14,12 +15,40 @@ Before writing new code, find the precedent. The codebase - not your training da
 "idiomatic" means here. Discovery is always by sampling (Glob / Grep / Read of 1-3 files), never
 by stack assumption. If the precedent and your habits disagree, the precedent wins.
 
+Search for the idea before the folder. The files beside the target show how that folder is laid
+out; they do not show how the codebase already solves the idea the change adds, which often lives
+in another folder (another API, another view, another module). A precedent found by concept
+decides naming and shape; a folder sibling decides placement and layout.
+
+---
+
+## Concept search (sd-spec-architect, sd-code-explorer)
+
+Run it before choosing how a new behavior is built: the architect at spec creation, the explorer
+for the impact map.
+
+1. **Name the domain terms**: 2-4 nouns and verbs of the behavior the change adds (a field, a
+   state, a rule), taken from the spec or the ticket, never invented. A ticket that says "same as
+   X" names a term and a place.
+2. **`Grep` each term** across the source root (`paths.src` in project-config, or the repository
+   when it is unset), case-insensitive, file names only, skipping build output and dependencies.
+3. **Pick 1-3 places** that already implement the same idea. Prefer production code to tests, and
+   the place the spec or ticket names as the model.
+4. **Read each one around the hit** and record `file:line - symbol - what to take from it`: the
+   name, the shape (where the state lives, where the value is set, how it is reset) and the rule it
+   implements.
+5. **Nothing found**: record `none found (searched: <terms>)`, so no later reader repeats it.
+
+Budget: one `Grep` round for the terms and at most 3 files read. Verify every cited path exists.
+
 ---
 
 ## Discovering precedents (sd-spec-architect)
 
 For every task that creates a new file or introduces a new public symbol:
 
+- **Concept first** -> start from the spec's `## Precedents` and the impact map's "Nearest similar
+  implementations". When the task adds an idea neither covers, run the concept search above.
 - **New file** -> `Glob` the target directory (and the nearest sibling directory if the target is
   new or sparse). Pick the 1-3 existing files closest in role to what the task creates. Those are
   the `Pattern refs`.
@@ -64,6 +93,8 @@ For every task that creates a new file or introduces a new public symbol:
 - For each NEW file in the changeset: compare it against the task's `Pattern refs` (or the
   nearest sibling file if the task has none). State explicitly what you compared against (`file`).
 - Deviation from an explicit Pattern ref -> WARN, anchored to the task block.
+- A new symbol whose name or shape departs from a precedent in the spec's `## Precedents`, where
+  the spec states no reason for departing -> WARN, citing the precedent's `file:line`.
 - Convention drift with no Pattern ref and no constitution anchor -> SUGGEST.
 - A new utility duplicating an existing one -> WARN, citing both `file:line`.
 - Never BLOCK solely because a task lacks a `Pattern refs` field. The field is required only when
@@ -77,6 +108,8 @@ For every task that creates a new file or introduces a new public symbol:
 
 ## Anti-patterns
 
+- **Taking the folder sibling as the only precedent for a new idea.** It shows the layout of the
+  folder, not how the codebase solves the idea. Run the concept search.
 - **Inventing a "better" structure than the precedent.** Consistency beats local optimality. If
   the precedent is genuinely bad, surface it - do not silently diverge.
 - **Scanning the repo broadly.** 1-3 reference files, sampled and cited. Pattern discovery is a
