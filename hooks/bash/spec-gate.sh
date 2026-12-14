@@ -907,6 +907,72 @@ emit_complexity_split_metrics() {
     done
 }
 
+# --- post-edit index (Rules 0 and 0b) ----------------------------------------
+# jq definitions shared by Rule 0's rebuild (index_done_rebuild) and Rule 0b
+# (index_transition_changes), so both read the post-edit file the same way.
+# row: a table line whose ID cell is a spec ID and whose Status cell is one of
+# the five statuses, else null. post_edit($in): the index text once the pending
+# Write/Edit/MultiEdit lands, applied as literal replacement to the on-disk
+# text (.), or null when it cannot be applied. spec-gate.ps1 mirrors each step
+# in ConvertTo-IndexLines, ConvertTo-IndexRow and Get-PostEditIndexText.
+readonly INDEX_JQ_DEFS='
+        def norm: gsub("\r\n"; "\n");
+        def lines: ltrimstr("﻿") | norm | split("\n") | map(rtrimstr("\r"));
+        def trimws: gsub("^[ \t]+|[ \t]+$"; "");
+        def row: (split("|")) as $f
+            | if ($f | length) >= 5 then
+                  ($f[1] | trimws) as $id | ($f[3] | trimws) as $st
+                  | if ($id | test("^(" + $prefixes + ")-[A-Za-z0-9_-]+$"))
+                       and ($st | IN("draft", "approved", "in-progress", "done", "archived"))
+                    then {id: $id, st: $st, mask: ($f | .[3] = "@" | join("|"))}
+                    else null end
+              else null end;
+        def apply($e):
+            if . == null then null
+            else
+                (($e.old_string // "") | tostring | norm) as $o
+                | (($e.new_string // "") | tostring | norm) as $n
+                | if $o == "" then null
+                  else split($o) as $parts
+                  | if ($parts | length) < 2 then null
+                    elif $e.replace_all == true then $parts | join($n)
+                    else $parts[0] + $n + ($parts[1:] | join($o)) end
+                  end
+            end;
+        def post_edit($in):
+            if $in.tool_name == "Write" then
+                (if ($in.tool_input.content | type) == "string" then $in.tool_input.content else null end)
+            elif $in.tool_name == "Edit" then
+                apply($in.tool_input)
+            elif $in.tool_name == "MultiEdit" then
+                reduce ($in.tool_input.edits // [])[] as $e (.; apply($e))
+            else null end;
+'
+
+# Rule 0's view of the post-edit index (SW-139). Prints nothing when the edit
+# cannot be rebuilt. Otherwise prints "rebuilt", then one "id<TAB>from" line per
+# feature row that is `done` after the edit and was not before (from is "-" for
+# a new row), sorted. A missing index rebuilds from empty text: a Write still
+# works, an Edit does not.
+index_done_rebuild() {
+    local old_arg=(--arg old "")
+    [[ -f "${index_path}" ]] && old_arg=(--rawfile old "${index_path}")
+    printf '%s' "${input}" | jq -r "${old_arg[@]}" --arg prefixes "${spec_prefixes}" \
+        --arg feature "${feature_prefix}" "${INDEX_JQ_DEFS}"'
+        . as $in
+        | ($old | ltrimstr("﻿") | norm) as $oldtext
+        | ($oldtext | post_edit($in)) as $newtext
+        | if $newtext == null then empty else
+            "rebuilt",
+            (([$oldtext | lines[] | row | select(. != null)] | map({(.id): .st}) | add // {}) as $ost
+             | [$newtext | lines[] | row | select(. != null)
+                | select((.id | startswith($feature + "-")) and .st == "done" and ($ost[.id] // "-") != "done")
+                | "\(.id)\t\($ost[.id] // "-")"]
+             | unique[])
+          end
+    ' 2>/dev/null
+}
+
 # --- Rule 0: verify gate on the spec index ------------------------------------
 # A row transitioning to done requires a passing /sd:verify artifact; a
 # verified close-out is allowed through the protected-path rule. Any other
@@ -919,6 +985,14 @@ emit_complexity_split_metrics() {
 # Rule 0b, which allows their `in-progress -> done` like any other legal
 # status transition (SW-75) - until their workflows integrate /sd:verify
 # (follow-up spec).
+#
+# Which rows are closing (SW-139): the union of two reads. The rebuild
+# (index_done_rebuild) applies the edit to the on-disk index and reads every
+# feature row whose Status cell becomes `done` - the only read that sees a
+# status-cell-only Edit, or a title that names another feature. The fragment
+# scan (extract_done_feature_ids) reads the new text alone and is kept for an
+# edit the rebuild cannot apply and for an ID cell the rebuild cannot parse (a
+# linked ID), so no edit is less checked than before SW-139.
 #
 # Bundled-edit limitation: when every newly-done feature row in the pending edit
 # has a passing artifact, the WHOLE edit is allowed - including any unrelated
@@ -952,6 +1026,7 @@ if [[ "${verify_gate}" == "true" && "${rel_lower}" == "${index_rel_lower}" ]]; t
         MultiEdit) fragments="$(printf '%s' "${input}" | jq -r '[.tool_input.edits[]?.new_string // empty] | join("\n")' 2>/dev/null)" ;;
     esac
 
+    transition_ids=""
     if [[ -n "${fragments}" ]]; then
         # IDs marked done in the pending edit's new content, read from each
         # row's ID cell - an ID merely mentioned in a title (e.g. "regression of
@@ -967,7 +1042,6 @@ if [[ "${verify_gate}" == "true" && "${rel_lower}" == "${index_rel_lower}" ]]; t
             already_done="$(extract_done_feature_ids < "${index_path}")"
         fi
 
-        transition_ids=""
         while IFS= read -r id; do
             [[ -z "${id}" ]] && continue
             if [[ -n "${already_done}" ]] && printf '%s\n' "${already_done}" | grep -qx "${id}"; then
@@ -975,50 +1049,75 @@ if [[ "${verify_gate}" == "true" && "${rel_lower}" == "${index_rel_lower}" ]]; t
             fi
             transition_ids="${transition_ids}${id}"$'\n'
         done <<< "${pending_done}"
+    fi
 
-        if [[ -n "${transition_ids}" ]]; then
-            missing=""
-            while IFS= read -r id; do
-                [[ -z "${id}" ]] && continue
-                artifact="${project_root}/${spec_dir}/${id}/06-verify.md"
-                if [[ ! -f "${artifact}" ]] \
-                   || ! grep -q -i -E '^result:[[:space:]]*pass[[:space:]]*$' "${artifact}" 2>/dev/null; then
-                    if [[ -z "${missing}" ]]; then
-                        missing="${id}"
-                    else
-                        missing="${missing}, ${id}"
-                    fi
+    # Runs even when the edit sends no new text: an Edit with an empty
+    # new_string can still delete its way to a `done` Status cell.
+    rebuilt_rows="$(index_done_rebuild)"
+    while IFS=$'\t' read -r r_id r_from; do
+        # A native Windows jq.exe ends every line but the last with CR.
+        r_id="${r_id%$'\r'}"
+        r_from="${r_from%$'\r'}"
+        [[ -z "${r_id}" || "${r_id}" == "rebuilt" ]] && continue
+        transition_ids="${transition_ids}${r_id}"$'\n'
+        # Record the transition for the spec_transition metric when the fragment
+        # scan missed it, e.g. a status-cell-only Edit.
+        r_seen=0
+        for i in "${!transition_id[@]}"; do
+            [[ "${transition_id[$i]}" == "${r_id}" ]] && r_seen=1
+        done
+        if [[ ${r_seen} -eq 0 ]]; then
+            transition_id+=("${r_id}")
+            transition_phase+=("done")
+            transition_from+=("${r_from}")
+        fi
+    done <<< "${rebuilt_rows}"
+    if [[ -n "${transition_ids}" ]]; then
+        transition_ids="$(printf '%s' "${transition_ids}" | LC_ALL=C sort -u)"$'\n'
+    fi
+
+    if [[ -n "${transition_ids}" ]]; then
+        missing=""
+        while IFS= read -r id; do
+            [[ -z "${id}" ]] && continue
+            artifact="${project_root}/${spec_dir}/${id}/06-verify.md"
+            if [[ ! -f "${artifact}" ]] \
+               || ! grep -q -i -E '^result:[[:space:]]*pass[[:space:]]*$' "${artifact}" 2>/dev/null; then
+                if [[ -z "${missing}" ]]; then
+                    missing="${id}"
+                else
+                    missing="${missing}, ${id}"
                 fi
-            done <<< "${transition_ids}"
-
-            if [[ -n "${missing}" ]]; then
-                emit_block "spec-gate: index row(s) [${missing}] -> done but no passing /sd:verify artifact. Run /sd:verify <spec-ID>; close-out is allowed only after ${spec_dir}/<ID>/06-verify.md records 'result: pass'."
-                # Metrics are emitted AFTER the block decision above is
-                # already written to stdout - never inside the decision path.
-                while IFS= read -r id; do
-                    [[ -z "${id}" ]] && continue
-                    id_decision="allow"
-                    if printf '%s\n' "${missing}" | tr ',' '\n' | sed 's/^ *//;s/ *$//' | grep -qx "${id}"; then
-                        id_decision="block"
-                    fi
-                    emit_gate_metric "${id}" "done" "verify" "${id_decision}"
-                done <<< "${transition_ids}"
-                emit_transition_metrics "block"
-                # No emit_complexity_split_metrics here: the whole edit is
-                # denied, so nothing in it - including any bundled parent
-                # archive + child registration - actually reached disk. See
-                # the function's own comment.
-                exit 0
             fi
-            # Every transitioning spec has a passing artifact - allow the close-out.
+        done <<< "${transition_ids}"
+
+        if [[ -n "${missing}" ]]; then
+            emit_block "spec-gate: index row(s) [${missing}] -> done but no passing /sd:verify artifact. Run /sd:verify <spec-ID>; close-out is allowed only after ${spec_dir}/<ID>/06-verify.md records 'result: pass'."
+            # Metrics are emitted AFTER the block decision above is
+            # already written to stdout - never inside the decision path.
             while IFS= read -r id; do
                 [[ -z "${id}" ]] && continue
-                emit_gate_metric "${id}" "done" "verify" "allow"
+                id_decision="allow"
+                if printf '%s\n' "${missing}" | tr ',' '\n' | sed 's/^ *//;s/ *$//' | grep -qx "${id}"; then
+                    id_decision="block"
+                fi
+                emit_gate_metric "${id}" "done" "verify" "${id_decision}"
             done <<< "${transition_ids}"
-            emit_transition_metrics "allow"
-            emit_complexity_split_metrics
+            emit_transition_metrics "block"
+            # No emit_complexity_split_metrics here: the whole edit is
+            # denied, so nothing in it - including any bundled parent
+            # archive + child registration - actually reached disk. See
+            # the function's own comment.
             exit 0
         fi
+        # Every transitioning spec has a passing artifact - allow the close-out.
+        while IFS= read -r id; do
+            [[ -z "${id}" ]] && continue
+            emit_gate_metric "${id}" "done" "verify" "allow"
+        done <<< "${transition_ids}"
+        emit_transition_metrics "allow"
+        emit_complexity_split_metrics
+        exit 0
     fi
 fi
 
@@ -1049,43 +1148,14 @@ fi
 index_transition_changes() {
     [[ -f "${index_path}" ]] || return 0
     printf '%s' "${input}" | jq -r --rawfile old "${index_path}" --arg prefixes "${spec_prefixes}" \
-        --arg feature "${feature_prefix}" '
-        def norm: gsub("\r\n"; "\n");
-        def lines: ltrimstr("﻿") | norm | split("\n") | map(rtrimstr("\r"));
-        def trimws: gsub("^[ \t]+|[ \t]+$"; "");
-        def row: (split("|")) as $f
-            | if ($f | length) >= 5 then
-                  ($f[1] | trimws) as $id | ($f[3] | trimws) as $st
-                  | if ($id | test("^(" + $prefixes + ")-[A-Za-z0-9_-]+$"))
-                       and ($st | IN("draft", "approved", "in-progress", "done", "archived"))
-                    then {id: $id, st: $st, mask: ($f | .[3] = "@" | join("|"))}
-                    else null end
-              else null end;
-        def apply($e):
-            if . == null then null
-            else
-                (($e.old_string // "") | tostring | norm) as $o
-                | (($e.new_string // "") | tostring | norm) as $n
-                | if $o == "" then null
-                  else split($o) as $parts
-                  | if ($parts | length) < 2 then null
-                    elif $e.replace_all == true then $parts | join($n)
-                    else $parts[0] + $n + ($parts[1:] | join($o)) end
-                  end
-            end;
+        --arg feature "${feature_prefix}" "${INDEX_JQ_DEFS}"'
         def edges: ["draft>approved", "approved>in-progress", "in-progress>done",
                     "done>archived", "archived>in-progress", "draft>archived",
                     "approved>archived"];
 
         . as $in
         | ($old | ltrimstr("﻿") | norm) as $oldtext
-        | (if $in.tool_name == "Write" then
-               (if ($in.tool_input.content | type) == "string" then $in.tool_input.content else null end)
-           elif $in.tool_name == "Edit" then
-               ($oldtext | apply($in.tool_input))
-           elif $in.tool_name == "MultiEdit" then
-               reduce ($in.tool_input.edits // [])[] as $e ($oldtext; apply($e))
-           else null end) as $newtext
+        | ($oldtext | post_edit($in)) as $newtext
         | if $newtext == null then empty else
             ($oldtext | lines) as $ol | ($newtext | lines) as $nl
             | [$ol[] | row | select(. != null)] as $orows

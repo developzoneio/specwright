@@ -481,6 +481,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a note; `historicalExclusions` drops the path.
 
 ### Fixed
+- **The verify gate reads the row an edit closes, not only the edit's text (SW-139)** - `spec-gate`
+  Rule 0 read only the new text of an index edit. An Edit that sent the status cell and a title
+  naming a verified feature (`| done | ... see FEAT-b |`) closed an unverified FEAT-a row. A
+  status-cell-only Edit carried no ID at all, so only Rule 1 stopped it: allowed when the index is
+  not in `paths.protected`, and denied for a verified feature when it is.
+  - **Rebuild.** Both twins now apply the edit to the on-disk index, as Rule 0b already did, and
+    gate every feature row whose Status cell becomes `done`. That also catches a MultiEdit chain,
+    `replace_all`, and an Edit with an empty `new_string` that deletes its way to `done`. The jq
+    definitions are shared by Rules 0 and 0b in bash, as the pwsh helpers already were.
+  - **Fallback.** The SW-138 fragment scan still runs, and its IDs are added to the rebuilt ones,
+    so an edit the rebuild cannot apply, or a linked ID cell, is checked as before.
+  - **Metrics.** A transition only the rebuild sees gets its `spec_transition` event.
+  - 8 new conformance fixtures. Existing goldens that change: a verified status-cell-only close-out
+    is now allowed (`allow-index-done-partial-status-cell-verified`, renamed from `block-...`); a
+    status-cell-only close-out of an unverified custom-prefix feature is denied by Rule 0 instead of
+    Rule 1 (`block-index-done-custom-prefix-status-cell`); and the shifted-cells case also names the
+    row that really closes (`block-index-done-partial-shifted-cells`). One golden gains only the
+    new `spec_transition` event (`block-index-done-partial-no-leading-pipe`).
 - **The verify gate reads the spec ID from the row's ID cell (SW-138)** - `spec-gate` Rule 0 took the
   first feature ID anywhere on a `done` line. Closing a BUG row titled "regression of FEAT-c" was
   denied because FEAT-c had no passing `06-verify.md`, and text naming a verified feature before a

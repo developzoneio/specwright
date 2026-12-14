@@ -1,0 +1,1 @@
+{"tool_name": "MultiEdit", "cwd": "{{CWD}}", "tool_input": {"file_path": "{{CWD}}/.specs/index.md", "edits": [{"old_string": "in-progress", "new_string": "XX"}, {"old_string": "XX", "new_string": "done"}]}}
