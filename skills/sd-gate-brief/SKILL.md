@@ -189,9 +189,11 @@ mechanical derivations, check results - is not shown at all; the artifacts hold 
 
 1. Rank by **impact** if the decision is wrong: `high` (public API, persisted data, behavior the
    user sees), `medium` (internal structure other code depends on), `low` (local to one unit).
-2. Break ties by **precedent**: a default that departs from the precedent it names ranks above
-   one that follows a precedent or names none. A departure is where a reviewer most often has to
-   bring knowledge the agent lacks.
+2. Break ties by **precedent**: a default that departs from the precedent or carrier it names
+   ranks above one that follows a precedent or names none, and so does a default that adds a
+   parameter to a shared signature (per **sd-pattern-discipline**, "Carrier search") whatever it
+   names. A departure is where a reviewer most often has to bring knowledge the agent lacks, and
+   a widened signature usually means an existing channel was missed.
 3. Break remaining ties by **reversibility**, in the task format's vocabulary (`hard` before
    `moderate` before `trivial`, per **sd-atomic-task-format**).
 4. Break remaining ties by origin: a default the agent chose alone ranks above a choice the
@@ -251,8 +253,9 @@ END_GATE_BRIEF
 
 A `decision:` line may end with a fifth field, `| <precedent>`: `follows <name>` or
 `departs from <name>: <reason>`, where `<name>` is the symbol or file the spec's `## Precedents`
-cites. Leave the field out when no precedent bears on the decision; a line without it reads as
-naming none, so blocks written before the field existed stay valid.
+cites, or at a plan face a carrier the plan lists as an alternative. Leave the field out when no
+precedent bears on the decision; a line without it reads as naming none, so blocks written before
+the field existed stay valid.
 
 `decision:` repeats once per decision (none when there are none); `task:` repeats once per task
 and appears only for `plan`, `complexity` and `s-lane`, one per outline row when the plan has an

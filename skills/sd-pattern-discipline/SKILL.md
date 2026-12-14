@@ -1,8 +1,9 @@
 # sd-pattern-discipline
 
 Pattern discovery and adherence rules for specwright. New code must read as if written by the
-team that wrote the surrounding code. Applied by `sd-spec-architect` (the spec's `## Precedents`
-and the tasks' `Pattern refs`), `sd-code-explorer` (the impact map's precedents), `sd-implementer`
+team that wrote the surrounding code. Applied by `sd-spec-architect` (the spec's `## Precedents`,
+the plan's carrier alternatives and the tasks' `Pattern refs`), `sd-code-explorer` (the impact
+map's precedents and context carriers), `sd-implementer`
 (following them), and `sd-reviewer` (verifying conformance).
 
 Read the section matching your role. The core rule applies to everyone.
@@ -40,6 +41,33 @@ for the impact map.
 5. **Nothing found**: record `none found (searched: <terms>)`, so no later reader repeats it.
 
 Budget: one `Grep` round for the terms and at most 3 files read. Verify every cited path exists.
+
+---
+
+## Carrier search (sd-spec-architect, sd-code-explorer)
+
+A concept search finds how the codebase solves an idea. It does not find how a value reaches the
+code that needs it: that precedent is a data path, not a domain term. Run the carrier search
+whenever a change makes new state or context reach code that already exists, and always before a
+plan adds a parameter to a **shared signature**: an interface, abstract or virtual member, or a
+member with 3 or more callers or implementations.
+
+1. **Name the receivers**: the existing methods that must read the new value.
+2. **List what each receiver already gets per call**: its parameters, the context or snapshot
+   objects among them, and the fields its owner was built with. The explorer's impact map lists
+   them under "Context carriers"; start there.
+3. **Find the common carrier**: an object every receiver already gets, built at the same scope
+   as the new value (per request, per batch, per group). Record
+   `file:line - <carrier> - built at <file:line>, reaches the receivers via <path>`.
+4. **Judge lifetime by what the carrier can hold, not by how long it lives.** A carrier rebuilt
+   every batch can still hold a reference to state that lives longer. Reject a carrier only for a
+   reason that holds on this code path, and write the reason down.
+5. **Nothing found**: record `none found (receivers: <names>)`.
+
+The plan lists every carrier found as an alternative, with the reason it is rejected. A new
+parameter on a shared signature while a carrier exists is a departure from that carrier: its
+`decision:` line says `departs from <carrier>: <reason>` (see **sd-gate-brief**). Budget: the
+impact map's callers plus at most 3 files read.
 
 ---
 
@@ -95,6 +123,8 @@ For every task that creates a new file or introduces a new public symbol:
 - Deviation from an explicit Pattern ref -> WARN, anchored to the task block.
 - A new symbol whose name or shape departs from a precedent in the spec's `## Precedents`, where
   the spec states no reason for departing -> WARN, citing the precedent's `file:line`.
+- A new parameter on a shared signature (see "Carrier search") where the plan lists no carrier
+  alternative and a carrier reaches every receiver -> WARN, citing the carrier's `file:line`.
 - Convention drift with no Pattern ref and no constitution anchor -> SUGGEST.
 - A new utility duplicating an existing one -> WARN, citing both `file:line`.
 - Never BLOCK solely because a task lacks a `Pattern refs` field. The field is required only when
@@ -110,6 +140,9 @@ For every task that creates a new file or introduces a new public symbol:
 
 - **Taking the folder sibling as the only precedent for a new idea.** It shows the layout of the
   folder, not how the codebase solves the idea. Run the concept search.
+- **Threading a new parameter through a shared signature before checking what the receivers
+  already get.** The cost shows up as every implementation and its tests changing for one value.
+  Run the carrier search.
 - **Inventing a "better" structure than the precedent.** Consistency beats local optimality. If
   the precedent is genuinely bad, surface it - do not silently diverge.
 - **Scanning the repo broadly.** 1-3 reference files, sampled and cited. Pattern discovery is a

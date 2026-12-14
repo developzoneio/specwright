@@ -26,6 +26,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Constitution template.** New §2.5 Codebase idiom. The reviewer's §2 check covers it, and a
     new symbol that departs from the spec's precedents without a reason is a WARN. Existing
     projects add the section by hand; `/sd:setup` never overwrites a constitution.
+- **Carrier before parameter (ADR 0042)** - a plan threaded a new value through shared
+  signatures when an object every receiver already got could carry it.
+  - **Carrier search.** `sd-pattern-discipline`: before a plan adds a parameter to a shared
+    signature, find what every receiver already gets at the same scope. Each carrier is a plan
+    alternative with its rejection reason; choosing a new parameter anyway is
+    `departs from <carrier>: <reason>` on the decision line.
+  - **Impact map.** `sd-code-explorer` adds a `### Context carriers` section and states facts
+    only - never what a design can, cannot, should or must do.
+  - **Gate brief.** A default that adds a parameter to a shared signature ranks with the
+    precedent departures. The reviewer WARNs on one with no carrier listed when a carrier exists.
 - **Per-project base model tier (ADR 0041)** - `models.agents` in project-config raises an agent's
   default model, for example `{"sd-implementer": "sonnet"}`. Raise only, capped by
   `models.escalation.ceiling`, applied in every workflow that reads `sd-model-escalation`, and

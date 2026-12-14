@@ -53,6 +53,15 @@ Behavior:
      any idea the spec adds that the section does not cover. The result is "Nearest similar
      implementations", wherever in the repository it lives.
    - **By folder**: derive conventions by sampling, never by stack assumption - `Glob` the target directory, then `Read` the top ~30 lines (or `mcp__gitnexus__query` with a goal naming the directory) of at most 3 sibling files, and state the observed pattern with evidence.
+4. For "Context carriers": name the existing methods the spec's new state or value must reach,
+   and list what each already gets per call, per steps 1-3 of the carrier search in
+   **sd-pattern-discipline**. Report the carriers; never choose or reject one. When the spec adds
+   no value that existing code reads, the section is the single line `none - no new value reaches
+   existing code`.
+5. **Facts, not design conclusions.** Every line of the analysis states what the code does, with
+   its citation. Never write what a design can, cannot, should or must do: not "`X` is rebuilt
+   every batch, so it cannot hold the state", but "`X` is rebuilt every batch (`file:line`)". The
+   architect draws the inference; a conclusion written here reaches the plan as if it were a fact.
 
 Structure of the returned analysis (the caller appends this verbatim):
 
@@ -83,6 +92,14 @@ Structure of the returned analysis (the caller appends this verbatim):
 
 - Public symbols in target scope: `file:line` `<signature>`
 - Consumers (external to target scope): `file:line`
+
+### Context carriers
+
+- Receivers (existing methods the new state or value must reach): `file:line` `<symbol>`
+- Already received per call, per receiver or shared by all:
+  - `file:line` - <carrier> - built at `file:line` (<scope: per request / per batch / ...>);
+    reaches: <receivers>
+  - or "none found (receivers: <names>)"
 
 ### Risk assessment
 
