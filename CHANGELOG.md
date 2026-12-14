@@ -470,6 +470,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     lean/legacy line-count comparison (`examples/lean-task-format/`) and a fourth
     `spec-lint-fixture` matched pair for the narrowed `SL060`. e2e `02`, `05`, `06` and `08`
     exercise the lean format; `07` stays legacy on purpose.
+- **`ROADMAP.md` and the README roadmap section list Codex support as a planned item (#42)** -
+  landed on `main` after 1.7.0 and is merged into this release.
 
 ### Removed
 - **Shipped follow-up dropped from `docs/engineering-notes.md`** - the case-sensitivity row shipped in
