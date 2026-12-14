@@ -316,6 +316,257 @@ Invoke-Hook (Join-Path $repoRoot 'hooks\powershell\stop-gate.ps1') ($sgPayload -
 Assert-Exit0 'stop-gate re-fire' $script:Code
 Assert-Empty 'stop-gate re-fire' $script:Stdout
 
+# ---- stop-gate: /sd:feature gates read from gate-briefs.md (SW-100) ---------
+
+$fg = Join-Path $fixture 'stop-gate-feat-ws'
+$fd = Join-Path $fg '.specs\FEAT-SMOKE-2'
+New-Item -ItemType Directory -Force -Path (Join-Path $fg '.claude'), $fd | Out-Null
+Set-Content -LiteralPath (Join-Path $fg '.claude\project-config.json') -Encoding UTF8 `
+    -Value '{"spec":{"dir":".specs"},"hooks":{"stopGate":{"enabled":true}}}'
+Set-Content -LiteralPath (Join-Path $fg 'transcript.jsonl') -Encoding UTF8 -NoNewline `
+    -Value '{"type":"user","message":{"content":"/sd:feature SMOKE-2 (FEAT-SMOKE-2)"}}'
+$fgEsc = $fg -replace '\\', '\\\\'
+$fPayload = "{`"session_id`":`"smoke-stop-feat`",`"cwd`":`"$fgEsc`",`"transcript_path`":`"$fgEsc\\transcript.jsonl`",`"stop_hook_active`":false}"
+
+# Set-FeatState <status> <T01 status|''> <06-verify result|''> <briefs>
+# <briefs> is '-' for no gate-briefs.md (a spec from before SW-89), else
+# space-separated gate=reply pairs; an empty reply leaves that section open.
+function Set-FeatState {
+    param([string]$Status, [string]$Task, [string]$Verify, [string]$Briefs)
+    Get-ChildItem -LiteralPath $fd -Filter '*.md' | Remove-Item -Force
+    Set-Content -LiteralPath (Join-Path $fd '00-spec.md') -Encoding UTF8 -NoNewline `
+        -Value "---`nid: FEAT-SMOKE-2`ntype: feature`nstatus: $Status`n---`n"
+    if ($Status -ne 'draft') { Set-Content -LiteralPath (Join-Path $fd '03-decisions.md') -Encoding UTF8 -Value '# Decisions' }
+    if ($Task) {
+        Set-Content -LiteralPath (Join-Path $fd '02-tasks.md') -Encoding UTF8 -NoNewline `
+            -Value "### T01 - Count`n`n- **Status**: $Task`n"
+    }
+    if ($Verify) {
+        Set-Content -LiteralPath (Join-Path $fd '06-verify.md') -Encoding UTF8 -NoNewline -Value "---`nresult: $Verify`n---`n"
+    }
+    if ($Briefs -eq '-') { return }
+    $text = "# Gate briefs - FEAT-SMOKE-2`n"
+    foreach ($g in ($Briefs -split ' ')) {
+        $gate, $reply = $g -split '=', 2
+        # The gate key 12 writes the S lane's combined `## Gate 1+2` heading (ADR 0030).
+        if ($gate -eq '12') { $gate = '1+2' }
+        $text += "`n## Gate $gate - smoke (pass 1)`n`nApprove? (yes / abort)`n"
+        if ($reply) { $text += "`nReply: $reply`n" }
+    }
+    Set-Content -LiteralPath (Join-Path $fd 'gate-briefs.md') -Encoding UTF8 -NoNewline -Value $text
+}
+
+# Test-FeatCase <label> <'silent' | substring of the block reason> <Set-FeatState args...>
+function Test-FeatCase {
+    param([string]$Label, [string]$Expect, [string]$Status, [string]$Task, [string]$Verify, [string]$Briefs)
+    Set-FeatState $Status $Task $Verify $Briefs
+    Write-Section "stop-gate (PowerShell): feature $Label"
+    Invoke-Hook (Join-Path $repoRoot 'hooks\powershell\stop-gate.ps1') $fPayload
+    Assert-Exit0 "stop-gate feature $Label" $script:Code
+    if ($Expect -eq 'silent') {
+        Assert-Empty "stop-gate feature $Label" $script:Stdout
+    } else {
+        Assert-Contains "stop-gate feature $Label" $script:Stdout '"decision":"block"'
+        Assert-Contains "stop-gate feature $Label" $script:Stdout $Expect
+    }
+}
+
+Test-FeatCase 'Gate 1 passed without a reply - blocks' 'Gate 1 (Spec approval)' 'approved' '' '' '1='
+Test-FeatCase 'Gate 1 passed with Reply: yes - silent' 'silent' 'approved' '' '' '1=yes'
+Test-FeatCase 'at Gate 1 - silent' 'silent' 'draft' '' '' '1='
+Test-FeatCase 'Gate 1 passed, no brief (pre-SW-89) - silent' 'silent' 'approved' '' '' '-'
+Test-FeatCase 'Gate 2 passed without a reply - blocks' 'Gate 2 (Plan approval)' 'in-progress' 'done' '' '1=yes 2='
+Test-FeatCase 'Gate 2 passed with Reply: yes - silent' 'silent' 'in-progress' 'done' '' '1=yes 2=yes'
+Test-FeatCase 'at Gate 2 - silent' 'silent' 'approved' 'open' '' '1=yes 2='
+Test-FeatCase 'Gate 2 passed, no brief (pre-SW-89) - silent' 'silent' 'in-progress' 'done' '' '-'
+Test-FeatCase 'Gate 3 passed without a reply - blocks' 'Gate 3 (Integration and review)' 'in-progress' 'done' 'pass' '1=yes 2=yes 3='
+Test-FeatCase 'Gate 3 passed with Reply: yes - silent' 'silent' 'in-progress' 'done' 'pass' '1=yes 2=yes 3=yes'
+Test-FeatCase 'at Gate 3 - silent' 'silent' 'in-progress' 'done' '' '1=yes 2=yes 3='
+Test-FeatCase 'Gate 3 passed, no brief (pre-SW-89) - silent' 'silent' 'in-progress' 'done' 'pass' '-'
+Test-FeatCase 'S lane combined approval with Reply: yes - silent' 'silent' 'in-progress' 'done' '' '12=yes'
+Test-FeatCase 'S lane combined approval without a reply - blocks' 'Gate 2 (Plan approval)' 'in-progress' 'done' '' '12='
+Test-FeatCase 'at the S lane combined approval - silent' 'silent' 'draft' '' '' '12='
+
+Write-Section 'stop-gate (PowerShell): feature re-fire with stop_hook_active - silent'
+Set-FeatState 'in-progress' 'done' 'pass' '1=yes 2=yes 3='
+Invoke-Hook (Join-Path $repoRoot 'hooks\powershell\stop-gate.ps1') ($fPayload -replace '"stop_hook_active":false', '"stop_hook_active":true')
+Assert-Exit0 'stop-gate feature re-fire' $script:Code
+Assert-Empty 'stop-gate feature re-fire' $script:Stdout
+
+# ---- stop-gate: /sd:bug, /sd:refactor and Gate Re-plan (SW-108) ------------
+
+$bg = Join-Path $fixture 'stop-gate-brief-ws'
+New-Item -ItemType Directory -Force -Path (Join-Path $bg '.claude') | Out-Null
+Set-Content -LiteralPath (Join-Path $bg '.claude\project-config.json') -Encoding UTF8 `
+    -Value '{"spec":{"dir":".specs"},"hooks":{"stopGate":{"enabled":true}}}'
+$bgEsc = $bg -replace '\\', '\\\\'
+$bPayload = "{`"session_id`":`"smoke-stop-brief`",`"cwd`":`"$bgEsc`",`"transcript_path`":`"$bgEsc\\transcript.jsonl`",`"stop_hook_active`":false}"
+
+# Set-BriefState <type> <status> <files> <briefs>
+# <files> is a space-separated subset of: decisions failing closeout plan
+# plan-r1 tasks-done tasks-2batches (two done tasks in batches 1 and 2)
+# batches2 batches3 (batch-<n>-tests.txt for batches 1..2 or 1..3).
+# <briefs> is '-' for no gate-briefs.md, else gate=reply
+# pairs; R<n> is a Gate Re-plan section; an empty reply leaves it open.
+function Set-BriefState {
+    param([string]$Type, [string]$Status, [string]$Files, [string]$Briefs)
+    $ids = @{ bug = 'BUG-SMOKE-3'; refactor = 'REF-SMOKE-4'; rca = 'RCA-SMOKE-5'; perf = 'PERF-SMOKE-6'; port = 'PORT-SMOKE-7' }
+    $id = $ids[$Type]
+    $specs = Join-Path $bg '.specs'
+    if (Test-Path -LiteralPath $specs) { Remove-Item -LiteralPath $specs -Recurse -Force }
+    $bd = Join-Path $specs $id
+    New-Item -ItemType Directory -Force -Path $bd | Out-Null
+    Set-Content -LiteralPath (Join-Path $bg 'transcript.jsonl') -Encoding UTF8 -NoNewline `
+        -Value "{`"type`":`"user`",`"message`":{`"content`":`"continue $id`"}}"
+    # perf carries a Results log row 0 and port a frozen donor set, so the
+    # ADR 0016 rows stay quiet and only the brief rows (ADR 0032) are exercised.
+    $body = switch ($Type) {
+        'perf' { "`n## Results log`n`n| 0 | baseline |`n" }
+        'port' { "`n## Donor provenance`n`n- **Frozen**: yes`n" }
+        default { '' }
+    }
+    Set-Content -LiteralPath (Join-Path $bd '00-spec.md') -Encoding UTF8 -NoNewline `
+        -Value "---`nid: $id`ntype: $Type`nstatus: $Status`n---`n$body"
+    foreach ($f in ($Files -split ' ')) {
+        $art = Join-Path $bd '04-artifacts'
+        switch ($f) {
+            'baseline' {
+                New-Item -ItemType Directory -Force -Path $art | Out-Null
+                Set-Content -LiteralPath (Join-Path $art 'baseline-20261101-0900.json') -Encoding UTF8 -Value '{}'
+            }
+            'final' {
+                New-Item -ItemType Directory -Force -Path $art | Out-Null
+                Set-Content -LiteralPath (Join-Path $art 'final-tests.txt') -Encoding UTF8 -Value 'PASS'
+            }
+            'manifest' {
+                New-Item -ItemType Directory -Force -Path (Join-Path $art 'source') | Out-Null
+                Set-Content -LiteralPath (Join-Path $art 'source\MANIFEST.md') -Encoding UTF8 -Value '# Manifest'
+            }
+            'parity' {
+                New-Item -ItemType Directory -Force -Path (Join-Path $art 'parity') | Out-Null
+                Set-Content -LiteralPath (Join-Path $art 'parity\INDEX.md') -Encoding UTF8 -Value '# Parity'
+            }
+            'verify' { Set-Content -LiteralPath (Join-Path $bd '06-verify.md') -Encoding UTF8 -Value 'result: pass' }
+            'decisions' { Set-Content -LiteralPath (Join-Path $bd '03-decisions.md') -Encoding UTF8 -Value '# Decisions' }
+            'failing' {
+                New-Item -ItemType Directory -Force -Path (Join-Path $bd '04-artifacts\repro') | Out-Null
+                Set-Content -LiteralPath (Join-Path $bd '04-artifacts\repro\failing-test-output.txt') -Encoding UTF8 -Value 'FAIL'
+            }
+            'closeout' { Set-Content -LiteralPath (Join-Path $bd '05-retro.md') -Encoding UTF8 -NoNewline -Value "# Retro`n`n## Close-out`n" }
+            'plan' { Set-Content -LiteralPath (Join-Path $bd '01-plan.md') -Encoding UTF8 -Value '# Plan' }
+            'plan-r1' {
+                Set-Content -LiteralPath (Join-Path $bd '01-plan.md') -Encoding UTF8 -NoNewline `
+                    -Value "# Plan`n`n## Revisions`n`n### R1 - 2026-10-29T10:00:00Z`n"
+            }
+            'tasks-done' {
+                Set-Content -LiteralPath (Join-Path $bd '02-tasks.md') -Encoding UTF8 -NoNewline `
+                    -Value "### T01 - Extract`n`n- **Status**: done`n"
+            }
+            { $_ -in 'batches2', 'batches3' } {
+                $bdir = Join-Path $art 'batches'
+                New-Item -ItemType Directory -Force -Path $bdir | Out-Null
+                foreach ($n in 1..([int]$f.Substring(7))) {
+                    Set-Content -LiteralPath (Join-Path $bdir "batch-$n-tests.txt") -Encoding UTF8 -Value 'PASS'
+                }
+            }
+            'tasks-2batches' {
+                Set-Content -LiteralPath (Join-Path $bd '02-tasks.md') -Encoding UTF8 -NoNewline `
+                    -Value ("### T01 - Extract`n`n- **Parallel batch**: 1`n- **Status**: done`n`n" +
+                        "### T02 - Move`n`n- **Parallel batch**: 2`n- **Status**: done`n")
+            }
+        }
+    }
+    if ($Briefs -eq '-') { return }
+    $text = "# Gate briefs - $id`n"
+    foreach ($g in ($Briefs -split ' ')) {
+        $gate, $reply = $g -split '=', 2
+        if ($gate.StartsWith('R')) { $gate = "Re-plan - $gate" }
+        $text += "`n## Gate $gate - smoke (pass 1)`n`nProceed? (yes / abort)`n"
+        if ($reply) { $text += "`nReply: $reply`n" }
+    }
+    Set-Content -LiteralPath (Join-Path $bd 'gate-briefs.md') -Encoding UTF8 -NoNewline -Value $text
+}
+
+# Test-BriefCase <label> <'silent' | substring of the block reason> <Set-BriefState args...>
+function Test-BriefCase {
+    param([string]$Label, [string]$Expect, [string]$Type, [string]$Status, [string]$Files, [string]$Briefs)
+    Set-BriefState $Type $Status $Files $Briefs
+    Write-Section "stop-gate (PowerShell): $Label"
+    Invoke-Hook (Join-Path $repoRoot 'hooks\powershell\stop-gate.ps1') $bPayload
+    Assert-Exit0 "stop-gate $Label" $script:Code
+    if ($Expect -eq 'silent') {
+        Assert-Empty "stop-gate $Label" $script:Stdout
+    } else {
+        Assert-Contains "stop-gate $Label" $script:Stdout '"decision":"block"'
+        Assert-Contains "stop-gate $Label" $script:Stdout $Expect
+    }
+}
+
+Test-BriefCase 'bug Gate 1 passed without a reply - blocks' 'Gate 1 (Symptom captured)' 'bug' 'approved' 'decisions' '1='
+Test-BriefCase 'bug Gate 2 partial only - blocks' '(last reply: partial)' 'bug' 'approved' 'decisions' '1=yes 2=partial'
+Test-BriefCase 'bug Gate 3a reply does not answer Gate 3 - blocks' 'Gate 3 (Root cause confirmed)' `
+    'bug' 'approved' 'decisions failing' '1=yes 2=yes 3a=re-enumerate 3='
+Test-BriefCase 'bug at Gate 4 - silent' 'silent' 'bug' 'approved' 'decisions failing' '1=yes 2=yes 3=yes 4='
+Test-BriefCase 'bug past Gate 4, no brief - silent' 'silent' 'bug' 'in-progress' 'decisions failing' '-'
+Test-BriefCase 'bug Gate 5 closed out without a reply - blocks' 'Gate 5 (Regression and review)' `
+    'bug' 'in-progress' 'decisions failing closeout' '1=yes 2=yes 3=yes 4=yes 5='
+Test-BriefCase 'refactor Gate 2 add tests only - blocks' 'Gate 2 (Coverage threshold met)' `
+    'refactor' 'approved' 'decisions plan' '1=yes 2=add'
+Test-BriefCase 'refactor Gate 2 add, Gate 3 yes - silent' 'silent' 'refactor' 'approved' 'decisions plan' '1=yes 2=add 3=yes'
+Test-BriefCase 'refactor Gate 5 passed without a reply - blocks' 'Gate 5 (Tests green per batch)' `
+    'refactor' 'in-progress' 'decisions plan tasks-done' '1=yes 2=yes 4=yes 5='
+Test-BriefCase 'refactor Re-plan revise only - blocks' 'Gate Re-plan R1' `
+    'refactor' 'in-progress' 'decisions plan-r1' '1=yes 2=yes 4=yes R1=revise'
+Test-BriefCase 'refactor Re-plan approved - silent' 'silent' 'refactor' 'in-progress' 'decisions plan-r1' '1=yes 2=yes 4=yes R1=approve'
+Test-BriefCase 'refactor revision with no Re-plan section - silent' 'silent' `
+    'refactor' 'in-progress' 'decisions plan-r1' '1=yes 2=yes 4=yes'
+# SW-115 (ADR 0035): refactor Gate 5 is approved once per batch.
+Test-BriefCase 'refactor two batches done, one Gate 5 approval - blocks' '(1 approved, 2 finished)' `
+    'refactor' 'in-progress' 'decisions plan tasks-2batches' '1=yes 2=yes 4=yes 5=yes'
+Test-BriefCase 'refactor two batches done, two Gate 5 approvals - silent' 'silent' `
+    'refactor' 'in-progress' 'decisions plan tasks-2batches' '1=yes 2=yes 4=yes 5=yes 5=yes'
+Test-BriefCase 'refactor two batches done, brief starts at Gate 5 - silent' 'silent' `
+    'refactor' 'in-progress' 'decisions plan tasks-2batches' '5=yes'
+# SW-133 (ADR 0036): port Gate 5 is approved once per batch.
+Test-BriefCase 'port three batches tested, one Gate 5 approval - blocks' '(1 approved, 2 finished)' `
+    'port' 'in-progress' 'manifest batches3' '1=yes 2=yes 3=yes 4=yes 5=continue'
+Test-BriefCase 'port waiting at batch 2 - silent' 'silent' `
+    'port' 'in-progress' 'manifest batches2' '1=yes 2=yes 3=yes 4=yes 5=continue 5='
+Test-BriefCase 'port three batches tested, brief starts at Gate 5 - silent' 'silent' `
+    'port' 'in-progress' 'manifest batches3' '5=continue'
+
+# ---- stop-gate: /sd:rca, /sd:perf and /sd:port gate replies (SW-114) --------
+Test-BriefCase 'rca Gate 3 dig deeper only - blocks' '(last reply: dig)' 'rca' 'in-progress' '' '1=yes 2=yes 3=dig'
+Test-BriefCase 'rca at Gate 2 - silent' 'silent' 'rca' 'draft' '' '1=yes 2='
+Test-BriefCase 'perf Gate 7 investigate only - blocks' '(last reply: investigate)' `
+    'perf' 'in-progress' 'decisions baseline final' '1=yes 2=yes 3=choose 4=choose 5=yes 6=keep 7=investigate 8='
+Test-BriefCase 'perf Gate 2 Case A, no hotspot gates - silent' 'silent' 'perf' 'in-progress' 'baseline' '1=yes 2=yes'
+Test-BriefCase 'port Gate 6 re-run parity only - blocks' '(last reply: re-run)' `
+    'port' 'in-progress' 'manifest parity verify' '1=yes 2=yes 3=yes 4=yes 5=continue 6=re-run'
+Test-BriefCase 'port Gate 5 continue - silent' 'silent' 'port' 'in-progress' 'manifest parity' '1=yes 2=yes 3=yes 4=yes 5=continue 6='
+
+Write-Section 'stop-gate (PowerShell): bug/refactor re-fire with stop_hook_active - silent'
+Set-BriefState 'refactor' 'in-progress' 'decisions plan-r1' '1=yes 2=yes 4=yes R1=revise'
+Invoke-Hook (Join-Path $repoRoot 'hooks\powershell\stop-gate.ps1') ($bPayload -replace '"stop_hook_active":false', '"stop_hook_active":true')
+Assert-Exit0 'stop-gate brief re-fire' $script:Code
+Assert-Empty 'stop-gate brief re-fire' $script:Stdout
+
+# The shipped example: FEAT-todo-priority is done and has no gate-briefs.md.
+# Its project enables stop-gate, so the nightly e2e runs these rules there.
+Write-Section 'stop-gate (PowerShell): examples/fixture-project FEAT-todo-priority - silent, unchanged'
+$fp = Join-Path $repoRoot 'examples\fixture-project'
+$fpEsc = $fp -replace '\\', '\\\\'
+Set-Content -LiteralPath (Join-Path $fg 'transcript-fp.jsonl') -Encoding UTF8 -NoNewline `
+    -Value '{"type":"user","message":{"content":"/sd:feature todo-priority (FEAT-todo-priority)"}}'
+Invoke-Hook (Join-Path $repoRoot 'hooks\powershell\stop-gate.ps1') `
+    "{`"session_id`":`"smoke-stop-fp`",`"cwd`":`"$fpEsc`",`"transcript_path`":`"$fgEsc\\transcript-fp.jsonl`",`"stop_hook_active`":false}"
+Assert-Exit0 'stop-gate fixture-project' $script:Code
+Assert-Empty 'stop-gate fixture-project' $script:Stdout
+if ($null -ne (Get-Command git -ErrorAction SilentlyContinue)) {
+    $fpStatus = (& git -C $repoRoot status --porcelain -- 'examples/fixture-project/.specs/FEAT-todo-priority') -join "`n"
+    if ($LASTEXITCODE -eq 0) { Assert-Empty 'stop-gate fixture-project FEAT-todo-priority unchanged' $fpStatus }
+}
+
 # ---- handoff-integrity: an edit outside the ready task's Files is flagged (SW-70)
 
 # Its own workspace, for the same reason as stop-gate: the hook is opt-in.

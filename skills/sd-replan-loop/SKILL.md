@@ -2,8 +2,9 @@
 
 Sanctioned mid-execution re-plan protocol for specwright. Lets a workflow adapt when execution (or
 the batch review) reveals that `02-tasks.md` is wrong, **without** violating spec immutability or
-skipping a gate. Referenced at runtime by `/sd:feature` and `/sd:refactor` - the only two workflows
-that produce a `01-plan.md` + `02-tasks.md` pair to re-plan.
+skipping a gate. Referenced at runtime by `/sd:feature`, `/sd:refactor` and `/sd:port` - the
+workflows that produce a `01-plan.md` + `02-tasks.md` pair to re-plan. `/sd:port` reaches it from
+close-out only (its Phase 9, `Phase: verify`; SW-134, ADR 0037).
 
 Not used by `/sd:bug`, `/sd:perf`, or `/sd:rca`: bug and rca produce no atomic task list, and perf
 already carries its own adaptive loop (Phase 4 reverts a failed hypothesis and re-selects at Gate 4).
@@ -23,6 +24,18 @@ wrong plan surfaced at **batch review**: an implementer found a spec decision wa
 the task, corrected the spec, and left one sentence in the retro - no gate, no append-only record.
 The re-plan gate must be reachable from **both** the Execute phase and the review phase.
 
+`/sd:feature` adds a third entry point (ADR 0022): its Phase 3b expands the task outline that Gate 2
+approved into full task blocks, and expansion can show that an approved row cannot be carried out
+as written. That is a plan-invalidating discovery too, and it goes through this gate before any
+task block is written.
+
+A fourth entry point is `/sd:feature` Phase 6 (SW-105). `/sd:verify` can report a success or
+acceptance criterion that no task `Covers`. The plan is not wrong there, it is incomplete, and the
+approved outline is immutable, so adding the task is a revision and goes through this gate with
+`Phase: verify`. `/sd:port` Phase 9 reaches the gate the same way (SW-134): a port criterion is
+covered by widening an existing member task's `Covers`, since every port task needs a snapshot
+member range.
+
 ---
 
 ## What counts as a plan-invalidating discovery
@@ -36,6 +49,13 @@ implementation adjustment. Trigger the loop when:
 - A task is now known to be missing, redundant, or mis-sequenced given what execution revealed.
 - The batch review (feature Phase 5, refactor Phase 6) finds the plan itself is wrong - the classic
   case: a spec/plan decision that only proves incorrect once the code is written.
+- `/sd:feature` Phase 3b finds a **material divergence** from the approved outline (`## Outline` in
+  `01-plan.md`, per `sd-atomic-task-format` "Outline row"): a row whose expanded block needs a
+  different `Files` set or `Covers` set, a row that has to be split, merged or dropped, or a task the
+  outline lacks. Rewording a title or filling the block's other fields is expansion, not divergence.
+- `/sd:feature` Phase 6 or `/sd:port` Phase 9 (`/sd:verify` FAIL) finds a criterion that no task
+  `Covers`, so a task has to be added after plan approval. Widening an existing task's `Covers` or
+  `Files` for it is the same case, and the only form `/sd:port` uses.
 
 Do **not** trigger the loop for work that stays inside one task's contract (a rename, a helper reuse,
 a test tweak). That is ordinary implementation, handled by the implementer's own scope. Re-planning
@@ -48,13 +68,17 @@ is for changing the **plan**, not for doing the task.
 When a plan-invalidating discovery lands, the workflow returns to this gate. It is HARD - it STOPS
 and waits for explicit user approval; silence is not approval, and there is no override path.
 
-1. **Surface the trigger.** Present to the user: what was discovered, which task(s) it invalidates,
-   and the proposed delta. Ask:
+1. **Surface the trigger.** The main thread writes the Re-plan brief - what was discovered, which
+   task(s) it invalidates, and the proposed delta - to the spec's `gate-briefs.md` per
+   **sd-gate-brief**, which owns its section heading, its shown lines and its `details` targets,
+   then shows it verbatim. Ask:
 
-   > Re-plan `<SPEC-ID>`? Discovery: `<trigger>`. Affects `<task IDs>`. (approve / revise `<feedback>` / abort task)
+   > Re-plan `<SPEC-ID>`? Discovery: `<trigger>`. Affects `<task IDs>`. (approve / revise `<feedback>` / details `<target>` / abort task)
 
    - `approve` -> proceed to step 2.
-   - `revise` -> adjust the proposed delta and re-ask. Loop.
+   - `revise` -> adjust the proposed delta and re-ask, as a new pass of the brief. Loop.
+   - `details <target>` -> print what the target names per **sd-gate-brief**, then ask again. It
+     never approves.
    - `abort task` -> do not re-plan; return to the workflow's normal abort handling for that task.
 
 2. **Append a revision entry to `01-plan.md`** (never rewrite prior content - see format below).
@@ -65,15 +89,32 @@ and waits for explicit user approval; silence is not approval, and there is no o
    rewrites only those task blocks, marks each with `Revised-by: R<n>` (per `sd-atomic-task-format`),
    and leaves every other task block byte-for-byte unchanged.
 
+   From `/sd:feature` Phase 3b, `02-tasks.md` does not exist yet. The invocation also passes
+   `STEP = expand`: the architect writes the whole file in one pass, expands every row outside
+   `REPLAN_SCOPE` exactly as the outline approved it, and writes the affected tasks per the approved
+   delta, each marked `Revised-by: R<n>`. The `## Outline` table itself is never edited.
+
+   A scoped ID that names no block yet is a **new task** (the Phase 6 case). The architect appends
+   its block after the last one, with the next free `T<NN>`: it never renumbers, reorders or reuses
+   an ID. Its `Covers` names the uncovered criteria, and it carries `Revised-by: R<n>` like any
+   scoped task. It has no outline row and needs none: `SL068` exempts a block with `Revised-by`.
+
 4. **Resume.** Re-enter the Execute phase at the first affected (now regenerated) task. Already-passed
-   tasks that the revision did not touch stay checked.
+   tasks that the revision did not touch stay checked. A discovery inside a `/sd:feature` task
+   group (ADR 0031) stops the group at the affected task: the group's earlier tasks that passed are
+   checked off before this gate, and the affected task and the rest of the group wait for the
+   revision. From Phase 3b, the Execute phase starts at
+   its first task, as it would after any expansion. From Phase 6, the Execute phase starts at the new
+   task, and Phase 5, Gate 3 (a new pass) and Phase 6 then run again as after any Execute phase.
+   From `/sd:port` Phase 9, the stale parity artifacts are removed first, then the batch holding
+   the regenerated task, Gate 5, Phase 8 and Gate 6 run again, each a new pass, then Phase 9.
 
 ---
 
 ## The `## Revisions` log (`01-plan.md`)
 
 Append-only. Lives at the **end** of `01-plan.md`, below the original plan prose. The original plan
-text - phased overview, sequencing rationale, risks - is **never edited**; a re-plan only appends
+text - approach, design decisions, risks, outline - is **never edited**; a re-plan only appends
 here. Create the `## Revisions` header on the first revision.
 
 ```markdown
@@ -82,7 +123,7 @@ here. Create the `## Revisions` header on the first revision.
 ### R1 - <UTC ISO 8601 timestamp>
 
 - Trigger: <the discovery that invalidated the plan - one or two lines>
-- Phase: <execute | review>
+- Phase: <execute | review | expand | verify>
 - Gate: re-plan
 - Affected tasks: <T## list>
 - Delta: <what changed in those tasks and why>
@@ -91,6 +132,11 @@ here. Create the `## Revisions` header on the first revision.
 
 Rules:
 
+- **`Phase` names where the gate was entered.** `execute` (Phase 4 self-check), `review` (batch
+  review finds the plan wrong), `expand` (Phase 3b divergence), `verify` (`/sd:feature` Phase 6 or
+  `/sd:port` Phase 9, an uncovered criterion; no other workflow runs `/sd:verify`). `verify` is
+  distinct from `review` because there the plan is incomplete, not wrong. `/sd:spec validate`
+  checks that the line is present (`SL073`), not its value.
 - **Contiguous numbering.** Revisions are `R1`, `R2`, `R3` ... with no gaps and no reuse. `R<n>`
   never appears twice.
 - **Append-only.** A prior `R<k>` entry is never edited or deleted. A later correction is a new
@@ -107,7 +153,8 @@ Rules:
 
 - **Never re-plan a `done` spec.** The loop runs only while the spec is `in-progress`. In-progress
   specs are mutable by definition; this protocol never touches a `done` (or `archived`) spec.
-- **The original plan prose is intact.** Only the `## Revisions` section grows.
+- **The original plan prose is intact.** Only the `## Revisions` section grows. That includes the
+  approved `## Outline` table: a divergence from it is recorded here, never by editing a row.
 - **Regenerated task blocks are replaced in place** in `02-tasks.md`; their history lives in the
   `## Revisions` log and the `revised-from` pointer, not in stale text left behind.
 

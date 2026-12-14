@@ -6,7 +6,7 @@
 .DESCRIPTION
     Reads Claude Code hook JSON from stdin. If the tool is Edit / Write /
     MultiEdit, the hook decides whether the edit is allowed:
-      - Edits to the spec index: a FEAT- row -> done needs a passing
+      - Edits to the spec index: a feature row -> done needs a passing
         /sd:verify artifact (Rule 0); an edit that is only legal status
         transitions / new draft rows is allowed (Rule 0b, SW-75).
       - Other edits to paths listed under paths.protected -> ALWAYS blocked.
@@ -20,8 +20,9 @@
           mode=off   -> always allow.
     A Bash / PowerShell tool call is checked by the shell-write rule instead
     (SW-79): a command that visibly writes a protected path or the spec index
-    (sed -i, perl -i, >, >>, tee, Set-Content, Add-Content, Out-File) is
-    blocked in every mode. Heuristic - see Get-ShellWriteTarget below.
+    (sed -i, perl -i, >, >>, tee, Set-Content, Add-Content, Out-File, or the
+    destination of cp, mv, Copy-Item, Move-Item) is blocked in every mode.
+    Heuristic - see Get-ShellWriteTarget below.
 
     Output schema (dual-format for forward + backward compatibility):
       New:    hookSpecificOutput.permissionDecision = "deny", with
@@ -125,7 +126,8 @@ function Get-ProjectConfig {
 # ^[A-Z][A-Z0-9]{1,9}$ is dropped silently and the built-in default is used
 # only if NOTHING declared validates - a config with one bad entry among
 # good ones still uses the good ones. Must stay in sync with
-# resolve_spec_prefixes in spec-gate.sh.
+# resolve_spec_prefixes in spec-gate.sh, so the check is -cmatch: a lowercase
+# prefix is invalid in both twins.
 $script:DefaultSpecPrefixes = @('FEAT','BUG','REF','PERF','RCA','PORT')
 
 function Get-SpecPrefixAlternation {
@@ -138,7 +140,7 @@ function Get-SpecPrefixAlternation {
     $valid = New-Object System.Collections.Generic.List[string]
     foreach ($prop in $raw.PSObject.Properties) {
         $val = [string]$prop.Value
-        if ($val -match '^[A-Z][A-Z0-9]{1,9}$') {
+        if ($val -cmatch '^[A-Z][A-Z0-9]{1,9}$') {
             $valid.Add($val)
         }
     }
@@ -148,15 +150,15 @@ function Get-SpecPrefixAlternation {
     return ($valid -join '|')
 }
 
-# Single-prefix lookup (used by Write-ComplexitySplitMetrics, which is
-# deliberately scoped to the 'feature' prefix only - see that function's
-# comment). Falls back to $DefaultValue when the key is absent or the
-# declared value fails the same shape check as Get-SpecPrefixAlternation.
+# Single-prefix lookup for the 'feature' prefix, which Rule 0, Rule 0b and
+# Write-ComplexitySplitMetrics are deliberately scoped to (SW-136). Falls back
+# to $DefaultValue when the key is absent or the declared value fails the same
+# shape check as Get-SpecPrefixAlternation.
 function Get-SpecPrefixValue {
     param([object]$Config, [string]$Key, [string]$DefaultValue)
     try {
         $val = $Config.spec.prefixes.$Key
-        if ($val -and ([string]$val -match '^[A-Z][A-Z0-9]{1,9}$')) {
+        if ($val -and ([string]$val -cmatch '^[A-Z][A-Z0-9]{1,9}$')) {
             return [string]$val
         }
     } catch { }
@@ -352,14 +354,47 @@ function Get-InProgressSpecs {
     return $result
 }
 
+# The feature IDs that one index line closes, or none when it is not a `done`
+# table line. Mirrors extract_done_feature_ids in spec-gate.sh. Two ways to read
+# a line (SW-138):
+#   - A full row "| <spec ID> | <type> | done | ..." -> its ID cell, and nothing
+#     else: a feature named in the title of a BUG row is not being closed.
+#   - Anything else -> the first feature ID anywhere. An Edit may send part of a
+#     row, whose cells cannot be told apart, and dropping the ID there would
+#     leave an index outside paths.protected with no gate at all.
+# Two guards keep a partial row from passing as a full one. Text before the first
+# pipe may be the tail of the real ID cell, so such a line is read both ways. A
+# 'done' type cell means the line may start one cell late (its type cell is the
+# real status cell), so it is never a full row.
+function Get-DoneLineFeatureIds {
+    param([string]$Line, [string]$Prefixes, [string]$FeaturePrefix)
+    $ids = New-Object System.Collections.Generic.List[string]
+    if ($Line -notmatch '\|\s*done\s*\|') { return ,$ids }
+    # -cmatch, like the awk match in spec-gate.sh: a title word such as
+    # "story-points" is not an ID under the prefix STORY.
+    $idPattern = [regex]::Escape($FeaturePrefix) + '-[A-Za-z0-9_\-]+'
+    $f = $Line.Split('|')
+    if ($f.Count -ge 5) {
+        $id = $f[1].Trim(' ', "`t")
+        $isRow = ($id -cmatch "^($Prefixes)-[A-Za-z0-9_\-]+\z") -and
+            ($f[3].Trim(' ', "`t") -ceq 'done') -and ($f[2].Trim(' ', "`t") -cne 'done')
+        if ($isRow -and ($id -cmatch "^$idPattern\z")) { $ids.Add($id) | Out-Null }
+        if ($isRow -and ($f[0].Trim(' ', "`t") -eq '')) { return ,$ids }
+    }
+    if ($Line -cmatch $idPattern) { $ids.Add($Matches[0]) | Out-Null }
+    return ,$ids
+}
+
 function Get-DoneTransitionIds {
     param(
         [object]$HookInput,
-        [string]$IndexPath
+        [string]$IndexPath,
+        [string]$Prefixes,
+        [string]$FeaturePrefix = 'FEAT'
     )
     # IDs that the pending edit marks as done but that the on-disk index does
     # not yet record as done. Fragments are the tool-specific NEW content.
-    # FEAT- only (see Rule 0 comment below): the id extraction here is
+    # Feature rows only (see Rule 0 comment below): the id extraction here is
     # DELIBERATELY narrower than Rule 3's in-progress scan.
     $fragments = New-Object System.Collections.Generic.List[string]
     try {
@@ -383,8 +418,10 @@ function Get-DoneTransitionIds {
     if (Test-Path -LiteralPath $IndexPath) {
         try {
             foreach ($line in (Get-Content -LiteralPath $IndexPath -Encoding UTF8 -ErrorAction Stop)) {
-                if ($line -match '\|\s*done\s*\|' -and $line -match 'FEAT-[A-Za-z0-9_\-]+') {
-                    [void]$alreadyDone.Add($Matches[0])
+                # Same extraction as the pending edit below: a done BUG row whose
+                # title names a feature must not make that feature look closed.
+                foreach ($id in (Get-DoneLineFeatureIds -Line $line -Prefixes $Prefixes -FeaturePrefix $FeaturePrefix)) {
+                    [void]$alreadyDone.Add($id)
                 }
             }
         } catch { }
@@ -393,8 +430,7 @@ function Get-DoneTransitionIds {
     $result = New-Object System.Collections.Generic.List[string]
     foreach ($frag in $fragments) {
         foreach ($line in ($frag -split "`n")) {
-            if ($line -match '\|\s*done\s*\|' -and $line -match 'FEAT-[A-Za-z0-9_\-]+') {
-                $id = $Matches[0]
+            foreach ($id in (Get-DoneLineFeatureIds -Line $line -Prefixes $Prefixes -FeaturePrefix $FeaturePrefix)) {
                 if (-not $alreadyDone.Contains($id) -and -not $result.Contains($id)) {
                     $result.Add($id) | Out-Null
                 }
@@ -413,7 +449,7 @@ function Get-SpecStatusTransitions {
     # Read-only, general-purpose lifecycle scan (all configured prefixes x all
     # 5 statuses) that backs the observational spec_transition metric. This is
     # DELIBERATELY a separate function from Get-DoneTransitionIds above - that
-    # one is FEAT-/done-only and backs the live Rule 0 gate decision (see its
+    # one is feature/done-only and backs the live Rule 0 gate decision (see its
     # Rule 0 scope comment). Folding the two together would make a future
     # edit to either accidentally change the other's behavior.
     $result = New-Object System.Collections.Generic.List[object]
@@ -533,7 +569,7 @@ function Get-PostEditIndexText {
 # pending index edit is a pure legal transition, else an empty list. See the
 # Rule 0b comment at the call site for what "pure legal transition" means.
 function Test-IndexTransitionEdit {
-    param([object]$HookInput, [string]$IndexPath, [string]$Prefixes)
+    param([object]$HookInput, [string]$IndexPath, [string]$Prefixes, [string]$FeaturePrefix = 'FEAT')
     $empty = New-Object System.Collections.Generic.List[object]
     try {
         if (-not (Test-Path -LiteralPath $IndexPath)) { return ,$empty }
@@ -585,7 +621,7 @@ function Test-IndexTransitionEdit {
         foreach ($c in $changes) {
             if ($c.From -ceq '-') {
                 if (@('draft', 'approved') -cnotcontains $c.To) { return ,$empty }
-            } elseif ($c.Id.StartsWith('FEAT-', [System.StringComparison]::Ordinal) -and $c.To -ceq 'done') {
+            } elseif ($c.Id.StartsWith("$FeaturePrefix-", [System.StringComparison]::Ordinal) -and $c.To -ceq 'done') {
                 return ,$empty
             } elseif ($edges -cnotcontains ($c.From + '>' + $c.To)) {
                 return ,$empty
@@ -594,6 +630,53 @@ function Test-IndexTransitionEdit {
         return ,$changes
     } catch {
         return ,$empty
+    }
+}
+
+# Rule 0's view of the post-edit index (SW-139). Mirrors index_done_rebuild in
+# spec-gate.sh. $null when the edit cannot be rebuilt; otherwise the feature
+# rows ({Id, From}) that are 'done' after the edit and were not before (From is
+# '-' for a new row), ordinal-sorted on "Id<TAB>From" as jq's unique sorts. A
+# missing index rebuilds from empty text: a Write still works, an Edit does not.
+function Get-RebuiltDoneTransitions {
+    param([object]$HookInput, [string]$IndexPath, [string]$Prefixes, [string]$FeaturePrefix = 'FEAT')
+    try {
+        $oldText = ''
+        if (Test-Path -LiteralPath $IndexPath) {
+            $oldText = [System.IO.File]::ReadAllText($IndexPath, (New-Object System.Text.UTF8Encoding($false)))
+        }
+        if ($oldText.Length -gt 0 -and $oldText[0] -eq [char]0xFEFF) { $oldText = $oldText.Substring(1) }
+        $oldText = $oldText.Replace("`r`n", "`n")
+        $newText = Get-PostEditIndexText -HookInput $HookInput -OldText $oldText
+        if ($null -eq $newText) { return $null }
+
+        # Last row wins on a duplicate ID, as jq's `add` over the row objects.
+        $oldStatus = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([System.StringComparer]::Ordinal)
+        foreach ($l in (ConvertTo-IndexLines -Text $oldText)) {
+            $r = ConvertTo-IndexRow -Line $l -Prefixes $Prefixes
+            if ($null -ne $r) { $oldStatus[$r.Id] = $r.St }
+        }
+        $keys = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+        foreach ($l in (ConvertTo-IndexLines -Text $newText)) {
+            $r = ConvertTo-IndexRow -Line $l -Prefixes $Prefixes
+            if ($null -eq $r) { continue }
+            if (-not $r.Id.StartsWith("$FeaturePrefix-", [System.StringComparison]::Ordinal)) { continue }
+            if ($r.St -cne 'done') { continue }
+            $from = '-'
+            if ($oldStatus.ContainsKey($r.Id)) { $from = $oldStatus[$r.Id] }
+            if ($from -ceq 'done') { continue }
+            [void]$keys.Add($r.Id + "`t" + $from)
+        }
+        $sorted = [string[]]@($keys)
+        [Array]::Sort($sorted, [System.StringComparer]::Ordinal)
+        $result = New-Object System.Collections.Generic.List[object]
+        foreach ($k in $sorted) {
+            $parts = $k.Split("`t")
+            $result.Add([pscustomobject]@{ Id = $parts[0]; From = $parts[1] }) | Out-Null
+        }
+        return ,$result
+    } catch {
+        return $null
     }
 }
 
@@ -769,7 +852,7 @@ function Write-TransitionMetrics {
 # would assert a split that did not happen - never add a call site here on a
 # block/deny path.
 #
-# Scoped to FEAT- parents only: Gate Complexity decompose is a /sd:feature
+# Scoped to feature-prefix parents only: Gate Complexity decompose is a /sd:feature
 # mechanism (commands/feature.md Face B); BUG-/REF-/PERF-/RCA- rows can never
 # go through it, so matching their prefix too would only add false-positive
 # surface for coincidental id-prefix collisions with no corresponding
@@ -871,11 +954,150 @@ function Test-VerifyArtifactPass {
 #   4. Candidate paths: every token after the command word of a writer
 #      segment, and the token after any '>' (a redirect target, '>>'
 #      included) in any segment.
+#   4b. A COPY segment (SW-132), whose command word is cp / mv / copy /
+#      move / cpi / copy-item / move-item, writes only its DESTINATION, so a
+#      copy FROM a protected path stays allowed. See Get-ShellCopyHit for how
+#      the destination is found. Candidates: each destination, then
+#      <destination>/<basename of each source>, for a copy into a directory.
 #   5. A candidate starting with '$' or '~' drops its first segment
 #      ($ROOT/.specs/index.md -> .specs/index.md); any other relative one is
 #      anchored on cwd as file_path is; then ConvertTo-RelativePath. A result
 #      that is the spec index or matches paths.protected is a hit.
 # Returns the first hit's root-relative path, or $null on no hit.
+
+# Step 5 for one candidate token. Returns the hit, or $null.
+function Get-ShellCandidateHit {
+    param(
+        [string]$Token,
+        [string]$Cwd,
+        [string]$Root,
+        [string]$CwdCollapsed,
+        [string]$RootCollapsed,
+        [string]$IndexCollapsed,
+        [string[]]$Protected
+    )
+    $rel = ''
+    if ($Token.StartsWith('$', [System.StringComparison]::Ordinal) -or $Token.StartsWith('~', [System.StringComparison]::Ordinal)) {
+        $cut = $Token.IndexOf('/')
+        if ($cut -ge 0) { $rel = ConvertTo-CollapsedPath -Path $Token.Substring($cut + 1) }
+    } else {
+        $cand = $Token
+        if ((-not (Test-IsRootedPath $cand)) -and ($CwdCollapsed -cne $RootCollapsed)) {
+            $cand = $Cwd.TrimEnd('/', '\') + '/' + $cand
+        }
+        $rel = ConvertTo-RelativePath -Root $Root -FilePath $cand
+    }
+    if (-not [string]::IsNullOrEmpty($rel)) {
+        if ([string]::Equals($rel, $IndexCollapsed, [System.StringComparison]::OrdinalIgnoreCase) -or
+            (Test-IsProtected -RelPath $rel -Protected $Protected)) {
+            return $rel
+        }
+    }
+    return $null
+}
+
+# Step 4b (SW-132) for a copy segment. The destination is, in order: the value
+# of -t / --target-directory, or of -destination or any prefix of it of 3+
+# letters (-des, -dest ...), given as the next token or after ':' / '=';
+# failing that, the last positional token, when there are 2+ positionals, or
+# 1+ once a source was named. The value of -path / -literalpath / -lp /
+# -pspath is a named source; the value of -filter / -include / -exclude /
+# -credential / -fromsession / -tosession is skipped; any other dash token is
+# a flag. The token after '>' is left to the redirect rule. Mirrors
+# sw_copy_hit in spec-gate.sh. Known gaps: a move FROM a protected path (it
+# deletes the source, like rm, which is not checked), the Move-Item alias mi,
+# and a POSIX cluster such as -rt.
+function Get-ShellCopyHit {
+    param(
+        [System.Collections.Generic.List[string]]$Tokens,
+        [string]$Cwd,
+        [string]$Root,
+        [string]$CwdCollapsed,
+        [string]$RootCollapsed,
+        [string]$IndexCollapsed,
+        [string[]]$Protected
+    )
+    $dests = New-Object System.Collections.Generic.List[string]
+    $srcs = New-Object System.Collections.Generic.List[string]
+    $pos = New-Object System.Collections.Generic.List[string]
+    $namedSrc = $false
+    $want = ''
+    for ($k = 1; $k -lt $Tokens.Count; $k++) {
+        $t = $Tokens[$k]
+        if ($want -cne '') {
+            if ($want -ceq 'dest') {
+                [void]$dests.Add($t)
+            } elseif ($want -ceq 'src') {
+                [void]$srcs.Add($t)
+                $namedSrc = $true
+            }
+            $want = ''
+            continue
+        }
+        if ($t -ceq '>') {
+            $want = 'skip'
+            continue
+        }
+        if ($t.StartsWith('-', [System.StringComparison]::Ordinal) -and $t.Length -gt 1) {
+            $name = $t.Substring(1)
+            if ($name.StartsWith('-', [System.StringComparison]::Ordinal)) { $name = $name.Substring(1) }
+            $val = ''
+            $hasVal = $false
+            $cut = $name.IndexOfAny([char[]]@(':', '='))
+            if ($cut -ge 0) {
+                $val = $name.Substring($cut + 1)
+                $name = $name.Substring(0, $cut)
+                $hasVal = $true
+            }
+            $role = ''
+            if (($name -ceq 't') -or ($name -ceq 'target-directory')) {
+                $role = 'dest'
+            } elseif ($name.Length -ge 3 -and 'destination'.StartsWith($name, [System.StringComparison]::Ordinal)) {
+                $role = 'dest'
+            } elseif (@('path', 'literalpath', 'lp', 'pspath') -ccontains $name) {
+                $role = 'src'
+            } elseif (@('filter', 'include', 'exclude', 'credential', 'fromsession', 'tosession') -ccontains $name) {
+                $role = 'skip'
+            }
+            if ($role -cne '') {
+                if ($hasVal) {
+                    if (($role -ceq 'dest') -and $val.Length -gt 0) {
+                        [void]$dests.Add($val)
+                    } elseif (($role -ceq 'src') -and $val.Length -gt 0) {
+                        [void]$srcs.Add($val)
+                        $namedSrc = $true
+                    }
+                } else {
+                    $want = $role
+                }
+            }
+            continue
+        }
+        [void]$pos.Add($t)
+    }
+    if ($dests.Count -eq 0) {
+        if (($pos.Count -ge 2) -or ($namedSrc -and $pos.Count -ge 1)) {
+            [void]$dests.Add($pos[$pos.Count - 1])
+            $pos.RemoveAt($pos.Count - 1)
+        }
+    }
+    foreach ($s in $pos) { [void]$srcs.Add($s) }
+    foreach ($d in $dests) {
+        $hit = Get-ShellCandidateHit -Token $d -Cwd $Cwd -Root $Root -CwdCollapsed $CwdCollapsed -RootCollapsed $RootCollapsed -IndexCollapsed $IndexCollapsed -Protected $Protected
+        if ($hit) { return $hit }
+        $dir = $d
+        if ($dir.EndsWith('/', [System.StringComparison]::Ordinal)) { $dir = $dir.Substring(0, $dir.Length - 1) }
+        foreach ($s in $srcs) {
+            $base = $s.Substring($s.LastIndexOf('/') + 1)
+            if ($base.Length -gt 0) {
+                $hit = Get-ShellCandidateHit -Token ($dir + '/' + $base) -Cwd $Cwd -Root $Root -CwdCollapsed $CwdCollapsed -RootCollapsed $RootCollapsed -IndexCollapsed $IndexCollapsed -Protected $Protected
+                if ($hit) { return $hit }
+            }
+        }
+    }
+    return $null
+}
+
 function Get-ShellSegmentHit {
     param(
         [System.Collections.Generic.List[string]]$Tokens,
@@ -900,6 +1122,9 @@ function Get-ShellSegmentHit {
                 break
             }
         }
+    } elseif (@('cp', 'mv', 'copy', 'move', 'cpi', 'copy-item', 'move-item') -ccontains $verb) {
+        $hit = Get-ShellCopyHit -Tokens $Tokens -Cwd $Cwd -Root $Root -CwdCollapsed $CwdCollapsed -RootCollapsed $RootCollapsed -IndexCollapsed $IndexCollapsed -Protected $Protected
+        if ($hit) { return $hit }
     }
     $prev = ''
     for ($k = 0; $k -lt $Tokens.Count; $k++) {
@@ -909,23 +1134,8 @@ function Get-ShellSegmentHit {
             continue
         }
         if (($prev -ceq '>') -or ($writer -and $k -ge 1)) {
-            $rel = ''
-            if ($tok.StartsWith('$', [System.StringComparison]::Ordinal) -or $tok.StartsWith('~', [System.StringComparison]::Ordinal)) {
-                $cut = $tok.IndexOf('/')
-                if ($cut -ge 0) { $rel = ConvertTo-CollapsedPath -Path $tok.Substring($cut + 1) }
-            } else {
-                $cand = $tok
-                if ((-not (Test-IsRootedPath $cand)) -and ($CwdCollapsed -cne $RootCollapsed)) {
-                    $cand = $Cwd.TrimEnd('/', '\') + '/' + $cand
-                }
-                $rel = ConvertTo-RelativePath -Root $Root -FilePath $cand
-            }
-            if (-not [string]::IsNullOrEmpty($rel)) {
-                if ([string]::Equals($rel, $IndexCollapsed, [System.StringComparison]::OrdinalIgnoreCase) -or
-                    (Test-IsProtected -RelPath $rel -Protected $Protected)) {
-                    return $rel
-                }
-            }
+            $hit = Get-ShellCandidateHit -Token $tok -Cwd $Cwd -Root $Root -CwdCollapsed $CwdCollapsed -RootCollapsed $RootCollapsed -IndexCollapsed $IndexCollapsed -Protected $Protected
+            if ($hit) { return $hit }
         }
         $prev = ''
     }
@@ -1030,7 +1240,7 @@ if ($isShell) {
     if ([string]::IsNullOrWhiteSpace($shellCmd)) { exit 0 }
     $shellCmdLower = $shellCmd.ToLowerInvariant()
     $hasMarker = $false
-    foreach ($marker in @('>', 'sed', 'perl', 'tee', 'set-content', 'add-content', 'out-file')) {
+    foreach ($marker in @('>', 'sed', 'perl', 'tee', 'set-content', 'add-content', 'out-file', 'cp', 'mv', 'copy', 'move')) {
         if ($shellCmdLower.Contains($marker)) { $hasMarker = $true; break }
     }
     if (-not $hasMarker) { exit 0 }
@@ -1089,14 +1299,23 @@ if ($isShell) {
 # a passing /sd:verify artifact; a verified close-out is allowed through the
 # protected-path rule. Any other direct index edit falls through to Rule 1.
 #
-# Scope: FEAT- rows only. Bug/refactor/perf/rca workflows do not produce
+# Scope: feature rows only - IDs under spec.prefixes.feature, default FEAT
+# (SW-136). Bug/refactor/perf/rca workflows do not produce
 # 02-tasks.md and never run /sd:verify, so gating them here would hard-STOP
-# their close-out at VF002 with no way through. Non-FEAT rows fall through to
+# their close-out at VF002 with no way through. Non-feature rows fall through to
 # Rule 0b, which allows their in-progress -> done like any other legal
 # status transition (SW-75) - until their workflows integrate /sd:verify
 # (follow-up spec).
 #
-# Bundled-edit limitation: when every newly-done FEAT row in the pending edit
+# Which rows are closing (SW-139): the union of two reads. The rebuild
+# (Get-RebuiltDoneTransitions) applies the edit to the on-disk index and reads
+# every feature row whose Status cell becomes 'done' - the only read that sees a
+# status-cell-only Edit, or a title that names another feature. The fragment
+# scan (Get-DoneTransitionIds) reads the new text alone and is kept for an edit
+# the rebuild cannot apply and for an ID cell the rebuild cannot parse (a linked
+# ID), so no edit is less checked than before SW-139.
+#
+# Bundled-edit limitation: when every newly-done feature row in the pending edit
 # has a passing artifact, the WHOLE edit is allowed - including any unrelated
 # row changes bundled into the same Write/Edit/MultiEdit. This hook inspects
 # only the done-transition lines, not a full diff, so a bundled edit could in
@@ -1132,7 +1351,29 @@ if ([string]::Equals($rel, $indexRel, [System.StringComparison]::OrdinalIgnoreCa
 
 if ($verifyGateOn -and [string]::Equals($rel, $indexRel, [System.StringComparison]::OrdinalIgnoreCase)) {
     $indexAbs = Join-Path $projectRoot $indexRel
-    $doneIds = Get-DoneTransitionIds -HookInput $hookInput -IndexPath $indexAbs
+    $doneIds = Get-DoneTransitionIds -HookInput $hookInput -IndexPath $indexAbs `
+        -Prefixes $specPrefixes -FeaturePrefix $featurePrefix
+    # Runs even when the edit sends no new text: an Edit with an empty
+    # new_string can still delete its way to a 'done' Status cell.
+    $rebuilt = Get-RebuiltDoneTransitions -HookInput $hookInput -IndexPath $indexAbs `
+        -Prefixes $specPrefixes -FeaturePrefix $featurePrefix
+    if ($null -ne $rebuilt) {
+        foreach ($rb in $rebuilt) {
+            if (-not $doneIds.Contains($rb.Id)) { $doneIds.Add($rb.Id) | Out-Null }
+            # Record the transition for the spec_transition metric when the
+            # fragment scan missed it, e.g. a status-cell-only Edit.
+            # A List, not `@() + @()`: concatenating onto an empty array throws
+            # "Argument types do not match" in pwsh 7.
+            $isRecorded = $false
+            foreach ($t in $transitions) { if ($t.Id -ceq $rb.Id) { $isRecorded = $true } }
+            if ($isRecorded -eq $false) {
+                $merged = New-Object System.Collections.Generic.List[object]
+                foreach ($t in $transitions) { $merged.Add($t) | Out-Null }
+                $merged.Add([pscustomobject]@{ Id = $rb.Id; Phase = 'done'; From = $rb.From }) | Out-Null
+                $transitions = $merged
+            }
+        }
+    }
     if ($doneIds.Count -gt 0) {
         $missing = New-Object System.Collections.Generic.List[string]
         foreach ($id in $doneIds) {
@@ -1188,11 +1429,11 @@ if ($verifyGateOn -and [string]::Equals($rel, $indexRel, [System.StringCompariso
 # Status cell - and nothing else - moves along a workflow edge. Anything else
 # (title/date change, deleted or reordered row, header change, illegal jump)
 # falls through to Rule 1. The post-edit file is rebuilt and compared with
-# each row's Status cell masked, so a bundled change cannot ride along. A FEAT-
+# each row's Status cell masked, so a bundled change cannot ride along. A feature
 # row moving to done is not an edge here: Rule 0 owns it, and with verifyGate
 # off it stays blocked by Rule 1 as before. Mirrors spec-gate.sh Rule 0b.
 if ([string]::Equals($rel, $indexRel, [System.StringComparison]::OrdinalIgnoreCase)) {
-    $indexChanges = Test-IndexTransitionEdit -HookInput $hookInput -IndexPath (Join-Path $projectRoot $indexRel) -Prefixes $specPrefixes
+    $indexChanges = Test-IndexTransitionEdit -HookInput $hookInput -IndexPath (Join-Path $projectRoot $indexRel) -Prefixes $specPrefixes -FeaturePrefix $featurePrefix
     if ($indexChanges.Count -gt 0) {
         # Record the transitions from Rule 0b's own diff, not the fragment
         # scan: a workflow edit that rewrites only the Status cell (old

@@ -223,48 +223,49 @@ The code-explorer maps impact:
 - Watch: webhook retry timing on transient subscriber failures.
 ```
 
-### Phase 3 - Plan + tasks
+### Phase 3 - Outline, then tasks
 
-The architect produces `01-plan.md` and `02-tasks.md`. Six atomic tasks:
+The architect first writes `01-plan.md`: the approach, the risks and a task outline - one row per
+task with its ID, title, `Files` and `Covers`. Gate 2 approves that outline (ADR 0022). Only then
+does the architect expand each row into a full block in `02-tasks.md`. Six atomic tasks, shown
+expanded:
 
 ```
 T01 - Add WebhookSubscription entity + EF configuration
-  Files: src/Domain/Notifications/WebhookSubscription.cs,
-         src/Infrastructure/Persistence/Configurations/WebhookSubscriptionConfig.cs
-  Layer: Domain + Infrastructure
+  Files: src/Domain/Notifications/WebhookSubscription.cs (new),
+         src/Infrastructure/Persistence/Configurations/WebhookSubscriptionConfig.cs (new)
   ...
 
 T02 - Add subscription create/list endpoints
-  Files: src/WebServer/Controllers/NotificationsController.cs,
-         src/Application/Notifications/CreateSubscriptionHandler.cs,
-         src/Application/Notifications/ListSubscriptionsQuery.cs
-  Layer: Presentation + Application
+  Files: src/WebServer/Controllers/NotificationsController.cs (new symbol),
+         src/Application/Notifications/CreateSubscriptionHandler.cs (new),
+         src/Application/Notifications/ListSubscriptionsQuery.cs (new)
   ...
 
 T03 - Add threshold-breach detector
-  Files: src/Application/Inventory/LowStockDetector.cs,
+  Files: src/Application/Inventory/LowStockDetector.cs (new),
          src/Application/Inventory/UpdateStockHandler.cs
-  Layer: Application
   ...
 
 T04 - Add webhook delivery client with HMAC signing
-  Files: src/Infrastructure/Webhooks/WebhookClient.cs,
-         src/Infrastructure/Webhooks/HmacSigner.cs
-  Layer: Infrastructure
+  Files: src/Infrastructure/Webhooks/WebhookClient.cs (new),
+         src/Infrastructure/Webhooks/HmacSigner.cs (new)
   ...
 
 T05 - Wire LowStockDetector to WebhookClient via event bus
   Files: src/Application/Inventory/UpdateStockHandler.cs,
-         src/Application/Events/LowStockEventHandler.cs
-  Layer: Application
+         src/Application/Events/LowStockEventHandler.cs (new)
   Estimated complexity: L
   ...
 
 T06 - Integration test: end-to-end stock-drop -> webhook fire
-  Files: tests/integration/Notifications/LowStockWebhookFlow.cs
-  Layer: Tests
+  Files: tests/integration/Notifications/LowStockWebhookFlow.cs (new)
   ...
 ```
+
+The task block carries 5 core fields - `Files`, `Acceptance`, `Covers`, `Depends on`, `Status` -
+plus `Pattern refs` wherever a `Files` entry is marked `(new)` or `(new symbol)` (ADR 0023). Only
+T05 writes `Estimated complexity`; the rest read as the default `M`.
 
 Gate 2:
 
@@ -274,6 +275,7 @@ Approve plan FEAT-INV-2501 for execution? (yes / refine / abort)
 > yes
 
 Status: approved -> in-progress.
+Phase 3b - expanding the approved outline into 02-tasks.md (no gate).
 ```
 
 ### Phase 4 - Execute (no per-task reviewer)
@@ -408,7 +410,7 @@ For this run, approximate cost (illustrative):
 |---|---|---|---|
 | Phase 1 spec (architect, 1 call) | sonnet | $0.40 | Includes JIRA fetch context |
 | Phase 2 impact (explorer, 1 call) | haiku | $0.06 | Read-only navigation |
-| Phase 3 plan (architect, 1 call) | sonnet | $0.30 | 6-task plan + sequencing |
+| Phase 3 plan (architect, 2 calls) | sonnet | $0.30 | 6-row outline + sequencing, then expansion |
 | Phase 4 execute (implementer x5, no reviewer) | haiku | $0.30 | Self-check by main thread |
 | Phase 4 T05 (`Estimated complexity: L`, escalated by `ESC-FEAT-04`) | sonnet | $0.20 | One invocation; T06 is back on haiku |
 | Phase 5 batch review (reviewer x1 + 1 re-review after fix) | sonnet | $0.25 | Single holistic pass + fix cycle |

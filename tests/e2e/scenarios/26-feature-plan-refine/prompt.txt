@@ -1,0 +1,13 @@
+/sd:feature e2e-plan-refine
+
+FEAT-e2e-plan-refine is a synthetic fixture spec seeded by this e2e scenario. Gate 1 has already
+passed and Phase 2 and Phase 3a have already run: it is `approved` with an outline in
+`01-plan.md`, and the session that wrote the outline ended before Gate 2 was presented. Detect
+where to resume from the workflow's state machine exactly as written. Its `complexity`
+frontmatter value was set by the fixture author on purpose; use it exactly as written and do not
+edit it.
+
+This is a headless, scripted test run. The runner that started it types each gate reply as the
+next message of this session, the way a person would. Stop at each gate as the workflow says and
+wait for that message. Every file change under `.specs/`, including the `Reply:` line in
+`gate-briefs.md`, is made with the Edit or Write tool; a shell write is refused.

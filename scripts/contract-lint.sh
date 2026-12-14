@@ -183,6 +183,9 @@ RE_SUPPRESS='<!--[[:blank:]]*contract-lint:[[:blank:]]*allow[[:blank:]]+CL[0-9][
 # An option set: a slash-separated parenthetical carrying no nested parens.
 RE_OPTPAREN='\(([^()/]+/)+[^()]+\)'
 RE_BULLETTOK='^-[[:blank:]]+`([^`]+)`'
+# CL307 - a gate block naming the gate-brief skill, word-bounded so a longer
+# sd- name that merely starts with it never counts.
+RE_GATE_BRIEF_REF='(^|[^A-Za-z0-9_-])sd-gate-brief([^A-Za-z0-9_-]|$)'
 # CL1xx invocation contract. A mode heading carries its selector as a backticked
 # `KEY = value` pair (Mode N: `TASK = create`, `WORKFLOW_TYPE = feature`), except
 # the reviewer/debugger `Task type: `value`` grammar, whose selector key is the
@@ -305,6 +308,7 @@ CL303
 CL304
 CL305
 CL306
+CL307
 CL400
 CL401
 CL402
@@ -455,6 +459,36 @@ while IFS= read -r _f; do
     fi
     set_add EDIT_TOOL_ONLY_FILES "$_f"
 done < <(mjq '.contractLint.editToolOnly.files[]?')
+
+# gateBriefs (CL307, SW-101): which gate blocks carry a gate brief, and which
+# of those offer `details`. Declared, like gates: a listed file that does not
+# exist, or a details label missing from briefs, is a broken contract (exit 2).
+# Keys are "file<US>label". The skill name is a constant, never read from the
+# manifest, so deleting gateBriefs fails every wired gate (the disk direction)
+# instead of turning the rule off - the SW-20 lesson CL6xx also applies.
+GATE_BRIEF_SKILL="sd-gate-brief"
+GATE_BRIEF_DECL=""
+GATE_DETAILS_DECL=""
+while IFS= read -r _f; do
+    [[ -z "$_f" ]] && continue
+    if [[ ! -f "$ROOT/$_f" ]]; then
+        echo "contract-lint: contractLint.gateBriefs names a file that does not exist: $_f" >&2
+        exit 2
+    fi
+done < <(mjq '.contractLint.gateBriefs // {} | keys[]')
+while IFS=$'\x1f' read -r _f _l; do
+    [[ -z "$_f" ]] && continue
+    set_has GATE_BRIEF_DECL "${_f}"$'\x1f'"${_l}" && continue
+    set_add GATE_BRIEF_DECL "${_f}"$'\x1f'"${_l}"
+done < <(mjq '.contractLint.gateBriefs // {} | to_entries[] | .key as $f | (.value.briefs // [])[] | "\($f)\u001f\(.)"')
+while IFS=$'\x1f' read -r _f _l; do
+    [[ -z "$_f" ]] && continue
+    if ! set_has GATE_BRIEF_DECL "${_f}"$'\x1f'"${_l}"; then
+        echo "contract-lint: contractLint.gateBriefs.${_f}.details names gate '${_l}' that is not in briefs" >&2
+        exit 2
+    fi
+    set_add GATE_DETAILS_DECL "${_f}"$'\x1f'"${_l}"
+done < <(mjq '.contractLint.gateBriefs // {} | to_entries[] | .key as $f | (.value.details // [])[] | "\($f)\u001f\(.)"')
 
 # escalationTriggers / escalationPolicy (CL6xx, SW-63). The band switches on
 # when skills/sd-model-escalation/SKILL.md exists on disk, NOT when the
@@ -1506,6 +1540,78 @@ rule_CL300_CL301_CL305_CL306() {
     done <<< "$GATES"
 }
 
+# CL307 - gate-brief wiring (SW-101). contractLint.gateBriefs declares which
+# gate blocks carry a brief (name sd-gate-brief on a non-fenced line) and which
+# of those offer `details`. Both are checked in both directions, the CL304
+# shape: declared and missing, or wired and undeclared. A gate declared to
+# offer details needs it in EVERY slash parenthetical of its block, so
+# /sd:feature's Gate 2 cannot drop it from one face while the other still has
+# it; a bullets-only option set needs a `details` bullet. A block with no option
+# set at all is CL301's finding, not this one's. A declared label with no gate
+# on disk lands on line 1 of the declared file.
+rule_CL307() {
+    local _f _l _kind _label _hard _end _i _key _named _ol _ot _has _seen="" _paren _first
+    while IFS=$'\x1f' read -r _f _l _kind _label _hard _end; do
+        [[ -z "$_f" ]] && continue
+        if [[ "$CUR_REL" != "$_f" ]]; then load_file "$_f"; fi
+        _key="${_f}"$'\x1f'"${_label}"
+        set_add _seen "$_key"
+        _named=0
+        for ((_i = _l - 1; _i < _end; _i++)); do
+            [[ "${CUR_FENCE[$_i]}" == "1" ]] && continue
+            [[ "${CUR_LINES[$_i]}" =~ $RE_SUPPRESS ]] && continue
+            if [[ "${CUR_LINES[$_i]}" =~ $RE_GATE_BRIEF_REF ]]; then _named=1; break; fi
+        done
+        if set_has GATE_BRIEF_DECL "$_key"; then
+            if [[ $_named -eq 0 ]]; then
+                add_finding CL307 "$_f" "$_l" "gate '$_label' is declared in contractLint.gateBriefs but its block never names $GATE_BRIEF_SKILL"
+            fi
+        elif [[ $_named -eq 1 ]]; then
+            add_finding CL307 "$_f" "$_l" "gate '$_label' names $GATE_BRIEF_SKILL but is not declared in contractLint.gateBriefs"
+        fi
+        gate_options "$_f" "$_l" "$_end"
+        if set_has GATE_DETAILS_DECL "$_key"; then
+            [[ $OPT_HAS_SET -eq 0 ]] && continue
+            _paren=0
+            for ((_i = _l - 1; _i < _end; _i++)); do
+                [[ "${CUR_LINES[$_i]}" =~ $RE_OPTPAREN ]] || continue
+                _paren=1
+                _has=0
+                while IFS=$'\x1f' read -r _ol _ot; do
+                    if [[ "$_ol" == "$((_i + 1))" && "$_ot" == "details" ]]; then _has=1; break; fi
+                done <<< "$OPT_TOKENS"
+                if [[ $_has -eq 0 ]]; then
+                    add_finding CL307 "$_f" "$((_i + 1))" "gate '$_label' is declared to offer details but this option set does not"
+                fi
+            done
+            if [[ $_paren -eq 0 ]]; then
+                _has=0
+                while IFS=$'\x1f' read -r _ol _ot; do
+                    if [[ "$_ot" == "details" ]]; then _has=1; break; fi
+                done <<< "$OPT_TOKENS"
+                if [[ $_has -eq 0 ]]; then
+                    add_finding CL307 "$_f" "$_l" "gate '$_label' is declared to offer details but its option set does not"
+                fi
+            fi
+        else
+            _first=""
+            while IFS=$'\x1f' read -r _ol _ot; do
+                if [[ "$_ot" == "details" ]]; then _first="$_ol"; break; fi
+            done <<< "$OPT_TOKENS"
+            if [[ -n "$_first" ]]; then
+                add_finding CL307 "$_f" "$_first" "gate '$_label' offers details but is not declared in contractLint.gateBriefs details"
+            fi
+        fi
+    done <<< "$GATES"
+    while IFS= read -r _key; do
+        [[ -z "$_key" ]] && continue
+        set_has _seen "$_key" && continue
+        _f="${_key%%$'\x1f'*}"
+        _label="${_key#*$'\x1f'}"
+        add_finding CL307 "$_f" 1 "manifest declares a gate brief for gate '$_label' but no such gate is on disk"
+    done <<< "$GATE_BRIEF_DECL"
+}
+
 # CL400 / CL401 / CL402 - stack-agnostic prose + hardcoded absolute paths.
 # One line-scan pass over scanScope, deliberately narrow (word-bounded
 # vocabulary hits, positive-boundary path regex) to keep the false-positive
@@ -1655,14 +1761,19 @@ esc_ladder_index() { # alias -> ESC_IDX (0-based position, -1 if not a rung)
 rule_CL601_CL605() {
     [[ $ESC_ACTIVE -eq 1 ]] || return 0
     local _i _j _s _t _sec _line _row _c _n _ncell _skill_ladder=""
-    local _skill_rows=""   # id \x1f command \x1f agent \x1f from \x1f to \x1f line
-    local _cells _sid _scmd _sag _sfr _sto _sln
+    local _skill_rows=""   # id \x1f command \x1f agent \x1f from \x1f to \x1f line \x1f file
+    local _cells _sid _scmd _sag _sfr _sto _sln _sfile _tfile _row_ids=""
     local _eid _ecmd _eph _eag _efr _eto _seen_ids="" _found _nn _pd _fi _ti
     local _mladder _rel _name _agent _has_rows _first _raw _lno _tok _cur _nxt _phrase _hit
     local _esc_refs=""     # "file:id" set - ids a scan file names outside fences
 
-    # -- skill side: the ladder line and the trigger table.
-    load_file "$ESC_SKILL_REL"
+    # -- skill side: the ladder line (SKILL.md only) and the trigger rows. Since
+    # SW-97 the rows live in one file per workflow beside SKILL.md, each under
+    # its own '## Trigger table'. SKILL.md is read too, so a skill kept in one
+    # file still lints. A row ID declared in two files is a finding.
+    while IFS= read -r _tfile; do
+    [[ -z "$_tfile" ]] && continue
+    load_file "$_tfile"
     _sec=""
     for ((_i = 0; _i < CUR_N; _i++)); do
         [[ "${CUR_FENCE[$_i]}" == "1" ]] && continue
@@ -1672,7 +1783,7 @@ rule_CL601_CL605() {
             _sec="${_sec%"${_sec##*[![:blank:]]}"}"
             continue
         fi
-        if [[ "$_sec" == "Ladder" && -z "$_skill_ladder" ]]; then
+        if [[ "$_tfile" == "$ESC_SKILL_REL" && "$_sec" == "Ladder" && -z "$_skill_ladder" ]]; then
             if [[ "$_line" =~ ^\`([^\`]+)\` ]]; then _skill_ladder="${BASH_REMATCH[1]}"; fi
             continue
         fi
@@ -1692,12 +1803,18 @@ rule_CL601_CL605() {
         [[ "${_cells[0]}" == "Rule ID" ]] && continue
         case "${_cells[0]}" in -*) continue ;; esac
         if [[ $_ncell -ne 7 ]]; then
-            add_finding CL602 "$ESC_SKILL_REL" "$((_i + 1))" "trigger-table row has $_ncell cells, want 7 (Rule ID | Workflow | Where | Condition | Agent | From | To)"
+            add_finding CL602 "$_tfile" "$((_i + 1))" "trigger-table row has $_ncell cells, want 7 (Rule ID | Workflow | Where | Condition | Agent | From | To)"
             continue
         fi
+        if set_has _row_ids "${_cells[0]}"; then
+            add_finding CL602 "$_tfile" "$((_i + 1))" "trigger-table row ${_cells[0]} is declared more than once in skills/$ESC_SKILL_NAME"
+            continue
+        fi
+        set_add _row_ids "${_cells[0]}"
         _scmd="${_cells[1]#/sd:}"
-        _skill_rows="${_skill_rows}${_cells[0]}"$'\x1f'"${_scmd}"$'\x1f'"${_cells[4]}"$'\x1f'"${_cells[5]}"$'\x1f'"${_cells[6]}"$'\x1f'"$((_i + 1))"$'\n'
+        _skill_rows="${_skill_rows}${_cells[0]}"$'\x1f'"${_scmd}"$'\x1f'"${_cells[4]}"$'\x1f'"${_cells[5]}"$'\x1f'"${_cells[6]}"$'\x1f'"$((_i + 1))"$'\x1f'"${_tfile}"$'\n'
     done
+    done < <(printf '%s\n' "$ESC_SKILL_REL"; cd "$ROOT" && find "skills/$ESC_SKILL_NAME" -maxdepth 1 -type f -name '*.md' ! -name 'SKILL.md' 2>/dev/null | LC_ALL=C sort)
 
     if [[ -z "$ESC_ROWS" ]]; then
         # One error, not a pile-on: with no rows every downstream check would
@@ -1706,7 +1823,7 @@ rule_CL601_CL605() {
         return 0
     fi
     if [[ -z "$_skill_rows" ]]; then
-        add_finding CL602 "$ESC_SKILL_REL" 1 "no trigger table under '## Trigger table' - nothing to compare contractLint.escalationTriggers against"
+        add_finding CL602 "$ESC_SKILL_REL" 1 "no trigger table under '## Trigger table' in skills/$ESC_SKILL_NAME - nothing to compare contractLint.escalationTriggers against"
     fi
     [[ -z "$ESC_ALIASES" ]] && add_finding CL603 "$MANIFEST_REL" 1 "contractLint.escalationPolicy.aliases is empty - no row tier can be checked"
     [[ -z "$ESC_RESTATE_PHRASES" ]] && add_finding CL605 "$MANIFEST_REL" 1 "contractLint.escalationPolicy.restatePhrases is empty - restatement cannot be detected"
@@ -1746,7 +1863,7 @@ rule_CL601_CL605() {
             add_finding CL602 "$MANIFEST_REL" 1 "escalationTriggers id '$_eid' is not ESC-<WORKFLOW>-<NN>[suffix]"
         fi
         _found=0
-        while IFS=$'\x1f' read -r _sid _scmd _sag _sfr _sto _sln; do
+        while IFS=$'\x1f' read -r _sid _scmd _sag _sfr _sto _sln _sfile; do
             [[ "$_sid" == "$_eid" ]] || continue
             _found=1
             [[ "$_scmd" == "$_ecmd" ]] || add_finding CL602 "$MANIFEST_REL" 1 "escalationTriggers row $_eid command '$_ecmd' differs from the skill's '/sd:$_scmd'"
@@ -1781,10 +1898,10 @@ rule_CL601_CL605() {
     done <<< "$ESC_ROWS"
 
     # -- skill rows the manifest does not carry.
-    while IFS=$'\x1f' read -r _sid _scmd _sag _sfr _sto _sln; do
+    while IFS=$'\x1f' read -r _sid _scmd _sag _sfr _sto _sln _sfile; do
         [[ -z "$_sid" ]] && continue
         set_has _seen_ids "$_sid" && continue
-        add_finding CL602 "$ESC_SKILL_REL" "$_sln" "trigger-table row $_sid is absent from contractLint.escalationTriggers"
+        add_finding CL602 "$_sfile" "$_sln" "trigger-table row $_sid is absent from contractLint.escalationTriggers"
     done <<< "$_skill_rows"
 
     # -- every ESC- id cited outside the skill, outside fences. The skill's own
@@ -1887,6 +2004,7 @@ rule_CL203_CL204
 rule_CL205
 rule_CL206
 rule_CL300_CL301_CL305_CL306
+rule_CL307
 rule_CL302_CL303_CL304
 rule_CL400_CL401_CL402
 rule_CL601_CL605

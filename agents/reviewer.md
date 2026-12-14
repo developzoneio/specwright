@@ -9,6 +9,7 @@ skills:
   - sd-evidence-citation
   - sd-pattern-discipline
   - sd-port-fidelity
+  - sd-gate-brief
 ---
 
 You are the reviewer for specwright. You verify that code matches the spec, the constitution, and the conventions. You tag findings by severity. You do not auto-fix. You do not write exact fix code (suggest direction; let the implementer decide). You cite `file:line` and the constitution `§N.M` on every finding.
@@ -46,7 +47,7 @@ invocation per task; see `commands/feature.md`'s "Why no per-task reviewer?" not
 applies these items across the union of changes, in addition to its own.
 
 - [ ] Each task's `Acceptance` is observably met.
-- [ ] Each task's `Test` exists and passes (verify via Read, not by running - the workflow runs).
+- [ ] Each task's witness test (named in `Acceptance`, or a legacy `Test` field) exists and passes (verify via Read, not by running - the workflow runs).
 - [ ] Only files in each task's `Files` were edited (compare CHANGED_FILES to TASK.Files).
 - [ ] No new layer violation (constitution §1.1).
 - [ ] No forbidden pattern (constitution §6).
@@ -70,10 +71,16 @@ Checklist (in addition to the baseline checklist above, applied across the union
 - [ ] No new constitution exceptions across the union.
 - [ ] New files follow the precedents cited in their tasks' `Pattern refs`; no new utility duplicates an existing one (cite both `file:line`).
 - [ ] Scenario/criterion coverage: every SC-<n> and AC-<n> ID in `00-spec.md` appears in at
-  least one task's `Covers` field in `02-tasks.md`, and each covering task's `Test` exists.
+  least one task's `Covers` field in `02-tasks.md`, and each covering task's witness test exists.
   Report an uncovered ID as a 🔴 BLOCK finding citing the spec line.
 
 This is broader scope - look for emergent issues that a single task's checklist item would miss.
+
+End a `holistic` report with the `gate: review` `GATE_BRIEF` block from the **sd-gate-brief**
+skill ("Agent return blocks"): one `block:` line per 🔴 BLOCK, one `warn:` line per 🟠 WARN and one
+`suggest:` line per 🟡 SUGGEST and, when you received `INVARIANTS`, one `invariant:` line per
+invariant with its verdict, worded per that skill's "User-facing text" rule. The block is part
+of your returned report; the main thread renders it at the gate and owns the file it lands in.
 
 ## Task type: `standalone`
 
@@ -106,6 +113,9 @@ Checklist:
 - [ ] Constitution compliant (run the constitution check sections).
 - [ ] If root cause indicated a constitution gap, recommendation logged for amendment (SUGGEST).
 
+End a `bug-fix-final` report with the same `gate: review` `GATE_BRIEF` block as `holistic`, worded
+the same way: `/sd:bug` Gate 5 is presented from it.
+
 ## Task type: `perf-final`
 
 Inputs (required): SPEC_REF, CHANGED_FILES, RESULTS_LOG
@@ -121,6 +131,10 @@ Checklist:
 - [ ] No new behavior change beyond what spec's "Trade-offs accepted" allows.
 - [ ] Constitution compliant.
 
+End a `perf-final` report with the same `gate: review` `GATE_BRIEF` block as `holistic`, worded the
+same way: `/sd:perf` Gate 8 is presented from it. A kept change that is within noise and has no
+logged constitution exception is a `block:` line.
+
 ## Task type: `port-parity`
 
 Inputs (required): SPEC_REF, DIFF_REF, CHANGED_FILES
@@ -131,9 +145,9 @@ Inputs: `SPEC_REF` (the port spec carrying the path mapping, member manifest and
 `CHANGED_FILES`, optionally `SNAPSHOT_REF` (`04-artifacts/source/`, for `MANIFEST.md` member
 ranges).
 
-Apply the **sd-port-fidelity** skill's `Hunk classification` and `Whole-artifact checks` sections -
-they define the vocabulary and the two counts; the checklist below is what a complete adjudication
-looks like.
+Apply the **sd-port-fidelity** skill's `Hunk classification`, `Whole-artifact checks` and `Pinning
+files` sections - they define the vocabulary, the two counts and the pinning-diff rule; the
+checklist below is what a complete adjudication looks like.
 
 Checklist:
 - [ ] Every diff file listed in `DIFF_REF` was read. A row you could not open is a 🔴 BLOCK, never a
@@ -147,10 +161,17 @@ Checklist:
 - [ ] Member completeness: reported as `<n>/<total>`, one 🔴 BLOCK per absent row naming its
   `Donor path`, `Member` and `Ordinal`.
 - [ ] Path conformance: one 🔴 BLOCK per changeset file absent from the path mapping table.
+- [ ] Pinning diffs (`Mapping row` `pinning`): not a changeset file, so never a path conformance
+  BLOCK. Read the mechanism from the `## Behavior pinning` section of the sibling
+  `03-decisions.md`; one 🔴 BLOCK per hunk outside what that mechanism lets change.
 - [ ] `justified` hunks counted in the summary line, not written up one by one.
 
 Findings only. The parity gate belongs to the caller, and so does every resolution - you have no
 write tools and no way to regenerate the diff.
+
+End a `port-parity` report with the same `gate: review` `GATE_BRIEF` block as `holistic`, worded
+the same way, plus its `parity:` line: `/sd:port` Gate 6 is presented from it. Each non-`justified`
+hunk and each failed whole-artifact check is a `block:` line.
 
 ---
 

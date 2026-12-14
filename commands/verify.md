@@ -17,8 +17,8 @@ records `result: pass`. Re-run the command after fixing findings; it overwrites 
 
 | Condition | State | Behavior |
 |---|---|---|
-| Spec folder missing | not-found | STOP with VF001 |
-| `02-tasks.md` missing | not-planned | STOP with VF002 |
+| Spec folder missing | not-found | STOP, saying the spec folder is missing |
+| `02-tasks.md` missing | not-planned | STOP, saying the spec has no task list yet |
 | Otherwise | verifiable | Run all applicable checks, write artifact |
 
 Any status may be verified (verification before `in-progress` is allowed and useful), but the
@@ -33,12 +33,16 @@ artifact only matters to the hook at the `in-progress -> done` transition.
 3. Read from disk (commands cannot load skills via frontmatter):
    - `~/.claude/skills/sd/sd-severity-taxonomy/SKILL.md`
    - `~/.claude/skills/sd/sd-evidence-citation/SKILL.md`
+   - `~/.claude/skills/sd/sd-atomic-task-format/SKILL.md` (the "Witness test" section)
+   - `~/.claude/skills/sd/sd-gate-brief/SKILL.md` (the "User-facing text" section only). It owns
+     the wording of every line the user reads, this command's reply text included.
 
 ## Checks
 
-Stable rule IDs (report every finding as `VF0xx`, severity per sd-severity-taxonomy, citing
-`file:line` relative to project root). Generic rules apply to all spec types; traceability
-rules apply when the corresponding section exists in `00-spec.md`.
+Stable rule IDs (record every finding in the artifact as `VF0xx`, severity per
+sd-severity-taxonomy, citing `file:line` relative to project root). The IDs belong to the
+artifact; the reply names each check in plain words (see "Output"). Generic rules apply to all
+spec types; traceability rules apply when the corresponding section exists in `00-spec.md`.
 
 | ID | Applies | Check | Severity |
 |---|---|---|---|
@@ -49,8 +53,8 @@ rules apply when the corresponding section exists in `00-spec.md`.
 | VF011 | spec has `AC-<n>:` criteria | Every AC ID is listed in >=1 task's `Covers` | BLOCK |
 | VF012 | tasks have `Covers` | Every ID referenced in a `Covers` exists in `00-spec.md` | BLOCK |
 | VF013 | feature specs | `## Success criteria` checkboxes carry `AC-<n>:` prefixes | WARN |
-| VF020 | all | Every task whose `Covers` != none has a `Test` field that is not `none`/empty | BLOCK |
-| VF021 | all | Every file path named in a `Test` field exists (use Glob; a `Test` naming a suite/pattern instead of a path is checked by VF022 only) | BLOCK |
+| VF020 | all | Every task whose `Covers` != none has a witness test, as defined by the "Witness test" section of `sd-atomic-task-format` | BLOCK |
+| VF021 | all | Every file path named by the witness test exists (use Glob; a witness naming a suite/pattern instead of a path is checked by VF022 only) | BLOCK |
 | VF022 | all | `commands.test` from project-config runs and exits green | BLOCK |
 | VF023 | `commands.test` empty/null | Cannot run tests - report and continue | WARN |
 | VF030 | all | Every `## Success criteria` checkbox in `00-spec.md` is checked (`- [x]`) | BLOCK |
@@ -62,8 +66,9 @@ Parsing shapes (exact):
 - Covers: task lines matching `^- \*\*Covers\*\*: (.+)$` in `02-tasks.md`; split on commas;
   `none` means no IDs. A task block with no `Covers` line is treated as `Covers: none`
   (legacy compatibility).
-- Test files: from each `- **Test**: ...` value, extract tokens that look like relative paths
-  (contain `/` or a file extension); check each with Glob.
+- Witness test files: whether a task has a witness is defined once, by the "Witness test" section
+  of `sd-atomic-task-format`. For `VF021`, take each path-like token that definition finds (in the
+  legacy `Test` value, else in `Acceptance`) and check it with Glob.
 
 VF022 execution: run `commands.test` via Bash from the project root. Capture the exit code.
 Do not guess a test command when `commands.test` is empty - that is VF023 (stack-agnostic
@@ -109,15 +114,29 @@ VF023) do not fail the run but must appear under Findings.
 
 ## Output
 
-Print to the user: the traceability table, the findings list, the artifact path, and one of:
+Reply text is user-facing text: it follows the "User-facing text" section of **sd-gate-brief**,
+whether `/sd:verify` runs on its own or inside a workflow close-out, and is not restated here.
+The `VF0xx` IDs, the `SC-<n>` / `AC-<n>` IDs and the `file:line` citations stay in
+`06-verify.md`, the machine record.
 
-- `[OK] <ID> verified - result: pass recorded in <spec.dir>/<ID>/06-verify.md`
-- `[FAIL] <ID> verification failed (<n> BLOCK findings) - result: fail recorded. Close-out is
-  blocked until /sd:verify passes.`
+What the user sees depends on who ran the command:
+
+- **Run on its own.** Print a traceability summary (each scenario and criterion by its plain
+  title, the tasks that cover it, the tests by name), the findings in plain words (what was
+  checked and what failed), the artifact path as the place the full record lives, and one of:
+  - `[OK] <ID> verified - result: pass recorded in <spec.dir>/<ID>/06-verify.md`
+  - `[FAIL] <ID> verification failed (<n> BLOCK findings) - result: fail recorded. Close-out is
+    blocked until /sd:verify passes.`
+- **Run as a close-out step of a workflow** (`/sd:feature` Phase 6, `/sd:port` Phase 9). Print
+  no summary of its own: the workflow's closing summary has a fixed shape and length, and the
+  traceability detail would not fit in it. Report the verdict in one plain line that names the
+  artifact path. On fail, also say in plain words which criterion has no covering task or test,
+  or which tests fail, because that decides where the workflow goes next. The full traceability
+  stays in `06-verify.md`.
 
 ## Hard constraints
 
 - Never edit any file except `<spec.dir>/<ID>/06-verify.md`.
 - Never invoke a subagent.
 - Never mark a criterion covered without a concrete task ID + existing test citation.
-- Findings without a `file:line` citation are invalid (sd-evidence-citation).
+- Findings without a `file:line` citation in the artifact are invalid (sd-evidence-citation).

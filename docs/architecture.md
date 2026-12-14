@@ -14,7 +14,7 @@ specwright is a thin layer on top of Claude Code that enforces spec-driven devel
 |    agents/sd/      6 subagent prompt files                         |
 |    hooks/sd/       7 cross-platform hook scripts                   |
 |    templates/sd/   4 setup + 6 spec templates                      |
-|    skills/sd/      11 reusable rule packs (agents + commands)      |
+|    skills/sd/      12 reusable rule packs (agents + commands)      |
 |                                                                    |
 |  Generic engine. Never changes per project. Updated by re-running  |
 |  the installer.                                                    |
@@ -91,7 +91,7 @@ Each subagent has a focused role, a minimal tool allowlist, and a model assignme
 | `sd-spec-architect` | sonnet | Read/Write/Edit + Grep/Glob + Atlassian + Context7 | Authors specs, plans, tasks. Constitution-aware. |
 | `sd-code-explorer` | haiku | Read/Grep/Glob + GitNexus | Read-only navigation. Every finding cites `file:line`. |
 | `sd-debugger` | sonnet | Read/Grep/Glob/Bash + sequential-thinking + GitNexus + Tavily + Context7 | Hypothesis-tree investigation. Distinguishes proximate vs root cause. |
-| `sd-implementer` | haiku | Read/Write/Edit/MultiEdit/Grep/Glob/Bash + Context7 | Executes ONE atomic task with scope discipline. |
+| `sd-implementer` | haiku | Read/Write/Edit/MultiEdit/Grep/Glob/Bash + Context7 | Executes ONE atomic task with scope discipline, or in `/sd:feature` one group of consecutive same-file tasks (ADR 0031). |
 | `sd-reviewer` | sonnet | Read/Grep/Glob + sequential-thinking + GitNexus | Severity-tagged review (🔴 BLOCK / 🟠 WARN / 🟡 SUGGEST / 🟢 PASS). Cannot write. |
 | `sd-docs-writer` | sonnet | Read/Write/Glob/Grep + sd-evidence-citation | Authors one MADR-style ADR from a spec's decisions. Writes only the ADR file. |
 
@@ -160,14 +160,15 @@ The split exists for three reasons:
 |---|---|---|
 | `sd-severity-taxonomy` | `sd-reviewer` | Severity levels + per-severity rules + mandatory output markdown. |
 | `sd-hypothesis-tree` | `sd-debugger` | Enumerate / verify protocol, the 5 mental models, score formula `(L × I) / C`, proximate-vs-root ladder. |
-| `sd-atomic-task-format` | `sd-spec-architect`, `sd-implementer` | The task block (11 required fields, including `Pattern refs`) + canonical enums (`Step type`, `Complexity`, `Reversibility`). |
+| `sd-atomic-task-format` | `sd-spec-architect`, `sd-implementer` | The task block (5 core fields, plus `Pattern refs`/`Estimated complexity`/`Reversibility` written only off their defaults - ADR 0023) + canonical enums (`Complexity`, `Reversibility`). |
 | `sd-evidence-citation` | `sd-code-explorer`, `sd-debugger`, `sd-reviewer`, `sd-docs-writer` | `file:line` discipline, snippet length, evidence taxonomy, grouping. |
 | `sd-spec-templates` | `sd-spec-architect` | Per-template authoring rules; which cross-phase fields to leave empty. |
 | `sd-pattern-discipline` | `sd-spec-architect`, `sd-implementer`, `sd-reviewer` | Pattern discovery and adherence: precedent sampling, `Pattern refs` authoring/following, conformance review. |
-| `sd-replan-loop` | `sd-spec-architect`; `/sd:feature`, `/sd:refactor`, `/sd:spec validate` (runtime read) | Mid-execution re-plan protocol: HARD Gate Re-plan, append-only `## Revisions` log in `01-plan.md`, `Revised-by` task marker. Shared by the two plan+tasks workflows so the revision format is defined once. |
+| `sd-replan-loop` | `sd-spec-architect`; `/sd:feature`, `/sd:refactor`, `/sd:port`, `/sd:spec validate` (runtime read) | Mid-execution re-plan protocol: HARD Gate Re-plan, append-only `## Revisions` log in `01-plan.md`, `Revised-by` task marker. Shared by the three plan+tasks workflows so the revision format is defined once; `/sd:port` reaches it from close-out only (ADR 0037). |
 | `sd-retro-lessons` | `scripts/validate-lessons.*`, `scripts/aggregate-lessons.*` (runtime read) | The `lesson` line format, tag vocabulary, and reusability bar for retro lessons. The one skill with no agent consumer - declared in `contractLint.skillConsumers`. |
 | `sd-bootstrap-guard` | `/sd:feature`, `/sd:bug`, `/sd:rca`, `/sd:refactor`, `/sd:perf`, `/sd:port`, `/sd:adr` (runtime read) | Phase 0 Layer-2 reads (`CLAUDE.md`, constitution, project-config, index) and their WARN/STOP messages. Single owner; contract-lint `CL009` blocks a command whose Phase 0 restates them. |
-| `sd-model-escalation` | `sd-spec-architect`, `sd-implementer`, `sd-debugger`; `/sd:feature`, `/sd:bug`, `/sd:rca`, `/sd:refactor`, `/sd:perf`, `/sd:port` (runtime read) | Model escalation policy: `haiku -> sonnet -> opus` ladder, invariants, trigger table with stable rule IDs (`ESC-FEAT-02`, `ESC-BUG-03`, ...), precedence over `models.escalation` in project-config, and the `escalation:` line each fired decision appends to `05-retro.md`. Single owner; commands name a rule ID and its trigger inputs only. Contract-lint `CL601`-`CL605` hold the table, the ladder and each command's wiring to `contractLint.escalationTriggers` (SW-63). |
+| `sd-model-escalation` | `sd-spec-architect`, `sd-implementer`, `sd-debugger`; `/sd:feature`, `/sd:bug`, `/sd:rca`, `/sd:refactor`, `/sd:perf`, `/sd:port`, `/sd:explore` (runtime read) | Model escalation policy: `haiku -> sonnet -> opus` ladder, invariants, trigger rows with stable rule IDs (`ESC-FEAT-02`, `ESC-BUG-03`, ...), precedence over `models.escalation` in project-config, and the `escalation:` line each fired decision appends to `05-retro.md`. Single owner; commands name a rule ID and its trigger inputs only. `SKILL.md` is the shared core the agents load; each workflow's rows and decision points are in a file of their own beside it, which its command reads with `SKILL.md`, and `rationale.md` records why each row exists (SW-97). Contract-lint `CL601`-`CL605` hold the table, the ladder and each command's wiring to `contractLint.escalationTriggers` (SW-63). |
+| `sd-gate-brief` | `sd-spec-architect`, `sd-reviewer`; `/sd:feature`, `/sd:bug` (runtime read) | Gate brief: the append-only `gate-briefs.md` artifact (one section per gate pass, the exact text shown), the per-gate shape (at most 10 lines plus one row per task), top-3 decision ranking with the rest collapsed behind `details`, the `details <target>` printouts (a task ID, `plan`, `risks`), the conversation-language rule (file and chat are the same text), plan-face decisions limited to what the plan adds, the `GATE_BRIEF` return blocks, the no-internal-ID rule for every user-facing line, the closing summary included, printing as reply text (a file write is not a print), and one narrated line per phase, and the per-workflow parts of `/sd:bug` (ADR 0018, SW-89; ADR 0019, SW-102; ADR 0020, SW-99; ADR 0024, SW-96). |
 | `sd-port-fidelity` | `sd-spec-architect`, `sd-reviewer` | Cross-project port fidelity: structural mirror default, four-group deviation allowlist, anti-simplification rules, three gate table schemas, parity artifact layout, closed five-class hunk vocabulary plus the two whole-artifact checks. |
 
 Agents declare the skills they apply via a `skills:` list in YAML frontmatter:
@@ -221,8 +222,9 @@ Active spec before compaction (trigger: manual): FEAT-x [status: in-progress]
 ```
 
 The phase hint is type-agnostic: `draft` is the spec-approval gate; `approved` with a
-`02-tasks.md` is the plan-approval gate; `in-progress` counts the `- **Status**:` check-off
-markers. Workflows with no task list (bug, perf, rca) get `in progress - no task list`. It is a
+`02-tasks.md`, or with a `## Outline` in `01-plan.md` (ADR 0022), is the plan-approval gate;
+`in-progress` with an outline and no `02-tasks.md` is `plan approved - expanding tasks`; any other
+`in-progress` counts the `- **Status**:` check-off markers. Workflows with no task list (bug, perf, rca) get `in progress - no task list`. It is a
 hint only: the workflow command's state machine is the authority, which is why the section names
 the command to re-invoke.
 
@@ -242,7 +244,7 @@ bash identical).
 ### `spec-gate` (`PreToolUse`, Edit / Write / MultiEdit / Bash / PowerShell)
 
 Runs before any code-editing tool. Decides:
-- Editing the spec index (`.specs/index.md`)? -> a FEAT row moving to `done` needs a passing
+- Editing the spec index (`.specs/index.md`)? -> a feature row moving to `done` needs a passing
   `/sd:verify` artifact (Rule 0). An edit whose only effect is new rows at `draft`/`approved`
   and/or Status-only moves along a workflow edge is allowed (Rule 0b) - this is how every
   workflow records its own gates. Anything else falls through to the protected-path block.
@@ -252,7 +254,10 @@ Runs before any code-editing tool. Decides:
 - A `Bash` / `PowerShell` command that visibly writes a protected path or the spec index
   (`sed -i`, `perl -i`, `>` / `>>`, `tee`, `Set-Content`, `Add-Content`, `Out-File`)? -> block in
   every mode (SW-79). Without this, a shell write would sidestep Rules 0, 0b and 1 and leave no
-  `spec_transition` event. It reads the command text only, so it is a **heuristic, not a
+  `spec_transition` event. A copy or move (`cp`, `mv`, `Copy-Item`, `Move-Item` and their
+  aliases) is checked on its **destination** only, including `<dir>/<source basename>` for a copy
+  into a directory, so copying a protected file elsewhere, or into `.specs/`, stays allowed
+  (SW-132). It reads the command text only, so it is a **heuristic, not a
   guarantee**: `cd .specs && sed -i ... index.md`, an interpreter one-liner or a path held in a
   variable gets through. The primary control is each workflow's own "Edit tool only" rule, kept
   in place by contract-lint `CL206`.
@@ -347,10 +352,15 @@ evidence missing*, and fires only when both hold:
 
 | Rule | Fires when |
 |---|---|
-| bug Gate 2 | status `approved`/`in-progress` or `03-decisions.md` exists, while `## Reproduction` still has `<<...>>` fields (unless the retro logs a constitution exception) |
-| perf Gate 2 | Phase 3+ evidence exists while the baseline artifact, Results log row 0 or the measured `Current observed` is missing |
-| rca Gate 2 (SW-51) | the root cause is written or the status moved on, while `## Hypothesis tree` still holds its `<<PHASE-2:` field |
-| port Gates 1, 2, 3, 6 | later-phase artifacts exist while `MANIFEST.md`/`Frozen: yes`, filled tables, `## Behavior pinning` or `parity/INDEX.md` is missing |
+| bug Gate 2 | status `approved`/`in-progress` or `03-decisions.md` exists, while `## Reproduction` still has `<<...>>` fields or, with a brief, no Gate 2 `Reply:` approves (unless the retro logs a constitution exception) |
+| bug Gates 1, 3a, 3, 4, 5 (SW-108) | the status moved on, the root cause is written, the failing-test output is saved or the retro has a `## Close-out` section, while `gate-briefs.md` has no approving `Reply:` for the gate. Gate 3a is checked only when presented; `re-enumerate` and `observe` answer it (ADR 0029) |
+| refactor Gates 1-6 (SW-108) | the status moved on, `01-plan.md`/`02-tasks.md` exist, a task is done, a batch or after-refactor output is saved or the retro has a `## Close-out` section, while the brief has no approving reply. Gates 2 and 3 are one coverage decision; `exception <reason>` approves (ADR 0029). Once the brief records Gate 4, Gate 5 needs one approving section per finished batch, counted from done tasks' `Parallel batch` and the saved batch test output (ADR 0035, SW-115) |
+| Gate Re-plan, feature, refactor and port (SW-108, SW-134) | `01-plan.md` `## Revisions` records `R<n>`, while no `## Gate Re-plan - R<n>` section has an approving reply (`revise` and `details` do not approve). No Re-plan section at all, or a revision older than the first one, checks nothing (ADR 0029) |
+| perf Gate 2 | Phase 3+ evidence exists while the baseline artifact, Results log row 0 or the measured `Current observed` is missing, or, with a brief, no Gate 2 `Reply:` approves |
+| rca Gate 2 (SW-51) | the root cause is written or the status moved on, while `## Hypothesis tree` still holds its `<<PHASE-2:` field, or, with a brief, no Gate 2 `Reply:` approves |
+| port Gates 1, 2, 3, 6 | later-phase artifacts exist while `MANIFEST.md`/`Frozen: yes`, filled tables, `## Behavior pinning` or `parity/INDEX.md` is missing, or, with a brief, no approving `Reply:` for the gate. Gate 6's evidence is a passing `06-verify.md`, since a failing one starts a close-out re-plan that removes `parity/` (ADR 0037) |
+| rca Gates 1, 3; perf Gates 1, 3-8; port Gates 4, 5 (SW-114) | the first artifact the next phase writes exists (the hypothesis tree, a baseline, an attempt's test output or measurement, a `kept` row, `final-tests.txt`, a filled `## Trade-offs accepted`, a done task, `parity/INDEX.md`) while `gate-briefs.md` has no approving `Reply:` for the gate. An answer that only moves the run forward approves (perf `continue`, `revert`); one that must be followed by another pass of the gate does not (`gather more`, `dig deeper`, `investigate`, `re-pin`, `revert batch`, `re-run parity`). perf Gates 3-8 never fire on Gate 2's already-at-goal branch (ADR 0032). Once the brief records Gate 4, port Gate 5 needs one approving section per finished batch, counted from the saved batch test output (ADR 0036, SW-133) |
+| feature Gates 1, 2, 3 (SW-100) | the status moved on, a task is done, `02-tasks.md` was expanded from an outline (Gate 2, ADR 0022) or a passing `06-verify.md` exists, while `gate-briefs.md` has no section for the gate, or no `Reply:` line in it approves (a reply other than `details`, `refine`, `abort`, `address`, `approve split`, `no`, or an `unrecognized` / `refused` marker, ADR 0033 / ADR 0038). No brief, or a brief that starts after the gate (a resumed or pre-SW-89 spec), checks nothing (ADR 0021). An S-lane `## Gate 1+2` section is evidence for Gates 1 and 2 at once (ADR 0030) |
 
 A hit prints `{"decision":"block","reason":"..."}` and exits 0 - Stop's own schema, which blocks
 exactly like exit 2 (ADR 0015). The reason names the spec, the gate, what is missing and the
@@ -440,11 +450,13 @@ Every workflow writes to a structured folder under `.specs/<ID>/`:
 ```
 .specs/FEAT-INV-2501/
 ├── 00-spec.md        Why / What / Success criteria / Spawned specs / Constitution check
-├── 01-plan.md        Phased implementation plan
-├── 02-tasks.md       Atomic tasks (11 required fields, incl. Pattern refs)
+├── 01-plan.md        Approach/decisions/risks; /sd:feature's task outline (ADR 0022); append-only revisions
+├── 02-tasks.md       Atomic tasks (5 core fields, plus Pattern refs etc. off their defaults - ADR 0023)
 ├── 03-decisions.md   Impact analysis from sd-code-explorer + debugger output
 ├── 04-artifacts/     Evidence: logs, queries, traces, baselines, ticket snapshots, donor snapshots
-└── 05-retro.md       Append-only log: status transitions, surprises, follow-ups
+├── 05-retro.md       Append-only log: status transitions, surprises, follow-ups
+├── 06-verify.md      /sd:verify result; gates the done transition
+└── gate-briefs.md    Append-only record of what each /sd:feature and /sd:bug gate showed (ADR 0018)
 ```
 
 This is not documentation written after the fact. It is the **input contract** every subagent reads. The implementer reads `02-tasks.md` to know what to edit. The reviewer reads `00-spec.md` to know what acceptance criteria to verify. Future engineers (and future Claude sessions) read all of it to understand why the code is shaped this way.
@@ -457,11 +469,12 @@ append-only memory, not scratch space:
 | Artifact | Produced by | When | Read by |
 |---|---|---|---|
 | `00-spec.md` | `sd-spec-architect` (create); later sections filled in place by the workflow | Phase 1, then incrementally | every later phase + reviewer |
-| `01-plan.md` | `sd-spec-architect` (plan) | feature / refactor plan phase | `sd-implementer` |
-| `02-tasks.md` | `sd-spec-architect` (plan) | feature / refactor plan phase | `sd-implementer` |
+| `01-plan.md` | `sd-spec-architect` (plan; `STEP = outline` for feature) | feature Phase 3a / refactor plan phase | Gate 2, Phase 3b, `sd-implementer` |
+| `02-tasks.md` | `sd-spec-architect` (plan; `STEP = expand` for feature) | feature Phase 3b, after Gate 2 / refactor plan phase | `sd-implementer` |
 | `03-decisions.md` | `sd-code-explorer` (impact) + `sd-debugger` (hypotheses / verdicts); append-only | impact + investigation phases | `sd-implementer`, `sd-reviewer` |
 | `04-artifacts/` | any agent (logs, baselines, repro evidence, ticket snapshots, donor snapshots) | throughout | any agent + future sessions |
 | `05-retro.md` | main thread (status transitions); append-only | every gate transition | resume logic + future sessions |
+| `gate-briefs.md` | main thread, from the `GATE_BRIEF` blocks of `sd-spec-architect` / `sd-reviewer`; append-only | every `/sd:feature` and `/sd:bug` gate pass, before it is shown | the user, `details` on resume, the e2e harness (file and, since SW-99, the transcript) |
 
 The cross-phase fields inside `00-spec.md` are intentionally left empty at creation
 (`<!-- Filled by Phase N -->`) so the workflow enforces sequencing - the architect does not pre-fill a
@@ -551,7 +564,9 @@ workstation (2026-09-26, 10 iterations per case) it measured p95 399 ms under po
 `precompact-state` (SW-68) came later still. On the same workstation (2026-09-26, 15 iterations
 per case) it measured p95 397 ms under powershell and 532 ms under pwsh, and it reuses
 `session-context`'s budget. `stop-gate` (SW-69) measured p95 546 ms under powershell and 660 ms under pwsh
-(2026-09-27, 15 iterations per case, same workstation) and reuses the same budget.
+(2026-09-27, 15 iterations per case, same workstation) and reuses the same budget. With the
+`/sd:feature` rules and their case in the selection (SW-100), it measured p95 543 ms under
+powershell and 541 ms under pwsh (2026-10-22, 15 iterations per case, same workstation).
 `handoff-integrity` (SW-70) measured p95 575 ms under powershell and 635 ms under pwsh (2026-09-27,
 30 iterations per case, same workstation; `spec-gate` in the same run: 689 / 744 ms). Its 5.1
 budget is 1200 ms. Enabled, it runs after every write-tool call, in addition to `spec-gate`.

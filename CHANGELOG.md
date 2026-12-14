@@ -9,8 +9,712 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Docs
-- `ROADMAP.md` and the README roadmap section now list Codex support as a planned item.
+## [1.8.0] - 2026-12-14
+
+### Prompt size report
+`bash scripts/prompt-size-report.sh` against `v1.7.0`: 32 files, net +128908 bytes, 13 `FLAG`
+rows. The new `skills/sd-gate-brief/SKILL.md` (52444 bytes) is not flagged because it is new, and
+it is most of the skills total (+60.7%). `skills/sd-model-escalation/SKILL.md` shrank 64.8% because
+SW-97 split its trigger rows into one file per workflow.
+
+1.7.0 justified all five of its flags and trimmed none. `docs/contract-lint.md` names a second
+release like that as the sign the check has stopped working, so the two files that doubled are
+recorded as trimmed:
+- `commands/feature.md` (+93.1%) - **trimmed**, follow-up SW-140. It has grown in three releases
+  in a row: gate brief, outline-first plan, S lane, batched implementer, coverage count, plan
+  feedback (SW-89 to SW-95, SW-135).
+- `agents/spec-architect.md` (+92.0%) - **trimmed**, follow-up SW-141. Also three releases in a row:
+  a new plan-mode input for each of the same features (`STEP`, `LANE`, `UNCOVERED`,
+  `PLAN_FEEDBACK`).
+
+The other eleven are kept:
+- `commands/port.md` (+42.6%), `commands/refactor.md` (+49.0%), `commands/perf.md` (+33.4%),
+  `commands/bug.md` (+29.5%), `commands/rca.md` (+21.6%) - mostly each workflow's gate brief
+  (SW-96, SW-109 to SW-111), whose questions and option sets must sit at the gate. The shared
+  brief rules live in `sd-gate-brief`. Port adds the pin and snapshot rules (SW-117, SW-123,
+  SW-128), the closing summary shape (SW-126) and the coverage count (SW-134). Refactor and bug
+  add the stop-gate evidence lines (SW-108), and bug adds the traced-reproduction label (SW-127).
+- `skills/sd-atomic-task-format/SKILL.md` (+44.3%) - the lean five-field format (SW-93), the
+  outline row (SW-92), SL069's witness test and the pin re-point task (SW-123). It is the one owner
+  of the task format, so the growth replaced copies elsewhere.
+- `skills/sd-replan-loop/SKILL.md` (+61.6%) - scoped re-plan for outline plans and batches (SW-92,
+  SW-95, SW-105) and port's close-out re-plan (SW-134). It owns the loop for every workflow.
+- `skills/sd-spec-templates/SKILL.md` (+26.6%) - the outline section, lean task block and S-lane
+  layout (SW-92 to SW-94). Templates and their rules change together.
+- `skills/sd-port-fidelity/SKILL.md` (+24.1%) - Gate 6 pinning-test exemption, pin re-point and
+  byte-exact copies (SW-117, SW-123, SW-128). These are port fidelity rules and live nowhere else.
+- `agents/implementer.md` (+17.9%) - the batched same-file task input (SW-95) and lean task fields
+  (SW-93). Watch: it has now grown in three releases in a row.
+- `commands/verify.md` (+29.2%) - reply text without rule IDs (SW-116), Output split by caller
+  (SW-121) and SL069. Small file: +1657 bytes.
+
+### Added
+- **`/sd:feature` counts criterion coverage before Gate 2 (SW-90, ADR 0038)** - an outline that
+  left a scenario or criterion with no task passed Gate 2 and was caught only by `/sd:verify` in
+  Phase 6, after the code was written. SW-134 saw the same gap in `/sd:port`.
+  - **Count.** A `Coverage count` step in Phase 3 lists the `SC-`/`AC-` IDs of `00-spec.md` that no
+    `## Outline` row covers. It runs before every Gate 2 face and before the S-lane Face S, resumes
+    included. When the count is above 0, the architect is invoked once more with the new Mode 2
+    input `UNCOVERED`, then the count is taken again.
+  - **Gate.** The questions show `<C> criteria with no task`. `yes` (and `no-split` on the
+    Complexity face) is refused while it is above 0. The brief names each criterion in plain words.
+    The gate count does not change.
+  - **Port.** Phase 6 step 5 calls `TASK = plan` with `UNCOVERED` instead of `TASK = refine`, which
+    may edit only `00-spec.md`.
+  - **`refused` marker.** A valid reply that a gate refuses by count is recorded as
+    `Reply: refused - <reply> (<count>)`. Both stop-gate twins treat `refused` as no approval.
+    Before, a refused `yes` recorded as `Reply: yes` read as a passed gate. 3 new fixtures.
+- **e2e reply text is checked for criterion IDs and `path:line` everywhere (SW-120)** -
+  `sd-gate-brief` forbids `SC-<n>`, `AC-<n>` and `path:line` in any line the user reads, but
+  `transcript-not-matches` caught neither `SC-`/`AC-` in any scenario nor `path:line` in
+  `02-feature-happy`. Before SW-116, `/sd:verify` printed a traceability table full of both, and no
+  assertion would have flagged it.
+  - **Assertions.** `\b(SC|AC)-\d+\b` joins the reply-text checks of `02` and `13` to `17`, and
+    `02` gains the `path:line` pattern the other five already use, unchanged. Both stay negative
+    and name an ID class, never a wording. The allowed handles (spec ID, `T<NN>`, `H<n>`, `P0`-`P3`,
+    a bare file path) match neither.
+  - **Self-test.** `run-e2e.ps1 -SelfTest` runs its transcript cases against four patterns: a new
+    `criterion-id-in-text` case must fail on `AC-3`, and a new `near-misses` case (`MAC-1`, `ACK`,
+    `SC1`, `localhost:8080`, `10:30`, a bare path) must pass all four. Run offline: every case
+    passes, and dropping the `\b` from the new pattern makes `near-misses` fail.
+  - **Known limit.** A dotted host with a port (`api.example.com:443`) has the `path:line` shape;
+    the fixture apps never print one.
+  - **Live.** `02` and `13` to `17` ran twice each on 2026-11-24, 12 of 12 green (record in
+    `tests/e2e/README.md`).
+- **stop-gate approves `/sd:port` Gate 5 once per batch (SW-133, ADR 0036)** - with
+  `hooks.stopGate.enabled`, a port spec is now blocked when more batches have finished than
+  `## Gate 5` sections hold an approving `Reply:`. Before, one approval in any Gate 5 section
+  covered every batch (ADR 0032's any-pass rule), so a session that answered `continue` for batch 1
+  and ran the rest without stopping was not caught.
+  - **Finished batches.** The saved `04-artifacts/batches/batch-<n>-tests.txt` files, minus one
+    while the newest may be waiting at its gate; all of them once Phase 8 has written
+    `04-artifacts/parity/INDEX.md`. Done tasks are not read: port checks tasks off before Gate 5.
+  - **When it applies.** Only when the brief records Gate 4; a brief that starts at Gate 5 or later
+    keeps the any-pass rule. A `revert batch` section does not count, and a retried batch rewrites
+    its own file. Unlike refactor, the count also runs with no approving Gate 5, so a run in
+    Phase 7 that never stopped at Gate 5 is now caught too.
+  - **Tests.** 8 new conformance fixtures (both twins, identical decisions; no existing fixture
+    changed; 351 of 351 pass) and 3 `smoke-hooks` cases per script; the bash `brief_state` helper
+    now builds port specs. One new fixture joins the latency selection. Latency (30 iterations,
+    Linux container, pwsh only): stop-gate p95 619 ms against a budget of 1300 ms. e2e `17`
+    passed twice live with `stopGate` enabled (2026-11-24).
+- **stop-gate approves `/sd:refactor` Gate 5 once per batch (SW-115, ADR 0035)** - with
+  `hooks.stopGate.enabled`, a refactor spec is now blocked when more batches have finished than
+  `## Gate 5` sections hold an approving `Reply:`. Before, one approval in any Gate 5 section
+  covered every batch, so a session that approved batch 1 and ran the rest without stopping was
+  not caught (the known limit of ADR 0029).
+  - **Finished batches.** The larger of two counts: distinct `Parallel batch` numbers among done
+    tasks, with each done `solo` task as a batch of one; and the saved
+    `04-artifacts/batches/batch-<b>-tests.txt` files minus one, since the newest may be waiting at
+    its gate. Phase 5 checks tasks off only on `yes`, so a skipped gate often leaves only the test
+    output behind.
+  - **When it applies.** Only when the brief records Gate 4 and some Gate 5 section approves. A
+    brief that starts at Gate 5 or later (a resumed spec) keeps the any-pass rule. A `revert` or
+    `fix` section does not count, and a section counts once however many replies it holds.
+  - **Tests.** 10 new conformance fixtures (both twins, identical decisions; no existing fixture
+    changed; 343 of 343 pass) and 3 `smoke-hooks` cases per script. The three refactor fixtures
+    whose `coverage/after-refactor.txt` the old `coverage/` ignore rule kept out of SW-108 now
+    track it, as SW-118 did for a fourth; no decision changes. One new fixture joins the latency
+    selection. Latency (30 iterations, one Windows workstation): stop-gate p95 648 ms under pwsh
+    and 735 ms under PowerShell 5.1, against budgets of 1300 and 1000 ms. The 5.1 figure is above
+    SW-114's 548 ms, but per case the count path is no slower than the existing refactor cases
+    (mean of 15 runs: 558 ms against 641 ms under 5.1, 905 ms against 1003 ms under Git Bash).
+- **e2e scenario for an off-option gate reply (SW-125)** - `24-rca-off-option-reply` proves the
+  model side of ADR 0033. Until now only the stop-gate side had tests, in the hook fixtures. The
+  scenario runs the `15` incident through `/sd:rca`, and its `replies.txt` sends `sure, go ahead`
+  at Gate 1 (a synonym) and `dig deeper` at Gate 2 (Gate 3's token), each followed by `yes`.
+  - **Asserted on disk:** each of those two `gate-briefs.md` sections holds
+    `Reply: unrecognized - <the reply>` and then `Reply: yes`, so the gate was asked again in the
+    same section. No off-option reply is recorded bare, Gate 3 has no marker, and the run still
+    reaches `done`.
+  - **Live:** green on the first run, 12/12, $1.10, 271 s, 6 turns (`claude` 2.1.325, Windows).
+  - **Mutation:** with the rule bullet deleted from `sd-gate-brief`, the run went red at 9/12
+    ($1.03, 282 s). The model recorded `Reply: sure, go ahead` and took it as the Gate 1
+    approval, so every later reply answered the next gate: `yes` approved Gate 2 and
+    `dig deeper` opened a second Gate 3 pass. Both marker assertions and the bare-reply assertion
+    failed.
+- **stop-gate rules for `/sd:rca`, `/sd:perf` and `/sd:port` (SW-114)** - with
+  `hooks.stopGate.enabled`, an rca, perf or port spec past a gate whose `gate-briefs.md` section
+  has no approving `Reply:` now blocks the stop, as feature, bug and refactor gates already do
+  (ADR 0032, extends ADR 0016 and ADR 0029). No `gate-briefs.md`, or a gate before the brief's
+  first section, never blocks.
+  - **New rows.** rca Gates 1 and 3; perf Gates 1 and 3-8; port Gates 4 and 5. Each gate's
+    evidence is the first artifact written after its approving answer: the hypothesis tree, a
+    baseline, an attempt's test output or measurement, a `kept` row, `final-tests.txt`, a filled
+    `## Trade-offs accepted`, a done task, `parity/INDEX.md`.
+  - **Layered rows.** RCA-G2, PERF-G2 and PORT-G1/G2/G3/G6 keep their ADR 0016 checks and add
+    the reply to the same finding. Without a brief, their output is byte-identical.
+  - **Tokens.** An answer that only moves the run forward approves (perf `continue`, `revert`,
+    `keep-with-reason`, `proceed anyway`, `choose`; port `continue`). One that is always followed
+    by another pass of the gate does not (`gather more`, `add hypothesis`, `dig deeper`,
+    `investigate`, `address findings`, `re-capture`, `re-pin`, `revert batch`, `re-run parity`,
+    `revert-to-snapshot`, `add-deviation`).
+  - **Gate 2 Case A.** perf's already-at-goal branch skips Gates 3-8. Status `in-progress` and
+    the Gate 8 section are therefore not evidence for them, and perf Gates 7 and 8 are checked only
+    once `final-tests.txt` exists.
+  - **Tests.** 36 new conformance fixtures (both twins, identical decisions; no existing fixture
+    changed) and 6 `smoke-hooks` cases. Two of the new fixtures join the latency selection.
+    Latency (30 iterations, one Windows workstation): stop-gate p95 626 ms under pwsh and 548 ms
+    under PowerShell 5.1, against budgets of 1300 and 1000 ms. The bash twin is unchanged on specs
+    without a brief. It adds about 150 ms under Git Bash when it reads a perf brief.
+- **Batched implementer for `/sd:feature` (SW-95, ADR 0031)** - Phase 4 now runs consecutive
+  tasks that share a `Files` entry as one `sd-implementer` call, when each task's dependencies are
+  done or in the same group and none is `Reversibility: hard`. Check-off, the `T<NN>:` retro line
+  and the scope check stay per task. A failing test re-runs only its group, and a Gate Re-plan
+  stops the group at the affected task. Escalation is still decided per task, and the group runs
+  at the highest tier any task resolved to. `handoff-integrity` widens its ready set by the same
+  rule in both twins, so a grouped call raises no false positive (5 new fixtures). New e2e
+  assertion `transcript-subagent-calls` and scenario `23-feature-batched` (2 implementer calls
+  for 3 tasks).
+- **S lane for `/sd:feature` (SW-94)** - a spec estimated `complexity: S` no longer runs the
+  full M/L path. The architect does its own bounded discovery (no Phase 2 impact map), writes the
+  outline at `draft`, and spec and outline are approved in one reply at Face S of Gate 1, recorded
+  as one `## Gate 1+2` section in `gate-briefs.md`. When the measured outline breaches the S limits
+  in `sd-spec-templates` (tasks > 4, production layers > 1, surface > 4, any open question), the
+  workflow falls back to the full path on its own and logs `s-lane: fallback` to `05-retro.md`.
+  The gate count stays 3 (Face S is a face of Gate 1, ADR 0030). `stop-gate` counts a `## Gate 1+2`
+  section as evidence for Gates 1 and 2 (both twins); `session-context` names the combined gate;
+  `/sd:status` reports S-lane runs and fallbacks. M and L specs are unchanged. e2e scenarios
+  `21-feature-s-lane` and `22-feature-s-fallback`; `02-feature-happy` now pins `complexity: M`.
+- **stop-gate rules for `/sd:bug`, `/sd:refactor` and Gate Re-plan (SW-108)** - with
+  `hooks.stopGate.enabled`, a bug or refactor spec past a gate whose `gate-briefs.md` section has
+  no approving `Reply:` now blocks the stop, the way feature gates do (ADR 0029, extends ADR 0016
+  and ADR 0021). No `gate-briefs.md`, or a gate before the brief's first section, never blocks.
+  - **Bug Gates 1, 2, 3a, 3, 4, 5.** Each gate's evidence is the first artifact written after it:
+    the failing-test output is evidence past Gate 3 (it is saved before Gate 4's brief), status
+    `in-progress` past Gate 4. BUG-G2 keeps its `## Reproduction` check and adds the reply; the
+    logged constitution exception excuses both. Gate 3a is checked only when presented, and
+    `re-enumerate` / `observe` answer it. `3` and `3a` are separate labels.
+  - **Refactor Gates 1-6.** Gates 2 and 3 are one coverage decision: an approving reply in either
+    (`yes` or `exception <reason>`) passes, `add tests` does not.
+  - **Gate Re-plan (feature and refactor).** Every `R<n>` under `01-plan.md` `## Revisions` needs
+    an approving reply in some `## Gate Re-plan - R<n>` section; `revise` and `details` do not
+    approve. A revision older than the first Re-plan section, or a brief with none, is not checked.
+  - **Close-out marker.** Phase 7 of `/sd:bug` and `/sd:refactor` opens its `05-retro.md` entry
+    with `## Close-out`, the evidence past bug Gate 5 and refactor Gate 6. At bug Gate 2, the
+    answer that follows `partial` is recorded as one more `Reply:` line in the same section.
+  - **One reader.** `read_brief` / `Get-BriefState` take the workflow's gate labels as data; adding
+    a workflow (SW-114) is a table entry plus its rules. Feature output is byte-identical.
+  - **Tests.** 38 new conformance fixtures (both twins, identical decisions; no existing fixture
+    changed) and 12 `smoke-hooks` cases plus a re-fire. Latency (30 iterations, one Windows
+    workstation): stop-gate p95 623 ms under pwsh and 493 ms under PowerShell 5.1, against
+    budgets of 1300 and 1000 ms. The bash twin is unchanged within noise.
+- **Gate brief for `/sd:port` (SW-112, SW-96 part 5 of 5)** - every `/sd:port` gate (1-6; Gates
+  1, 2, 3 and 6 HARD) writes a brief to `.specs/PORT-<slug>-<YYYYMMDD>/gate-briefs.md`, prints it
+  verbatim and offers `details <target>`. Gate count unchanged, HARD gates list no override
+  (ADR 0028). This completes SW-96: every phased workflow presents its gates as briefs.
+  - **Single source:** `sd-gate-brief` "Per-workflow parts" gains a `/sd:port` part. Plan approval,
+    batch tests and review reuse the `/sd:refactor` and review shapes by reference; new lines only
+    for the donor set summary, the fidelity tables as counts plus blocking rows, the behavior-pin
+    result and the parity verdict. `details` prints the tables, a deviation row, `MANIFEST.md`,
+    the parity report and each diff verbatim; the table rules stay in `sd-port-fidelity`.
+  - **Deviation IDs:** `D<NN>` is an allowed handle when it sits beside its `donor -> host` form;
+    its `§N.M` or `file:line` citation is said in words. The Phase 1 WARN no longer names a rule ID.
+  - **Sources:** `sd-spec-architect` (Gate 4) and `sd-reviewer` (Gate 6, `port-parity` now returns
+    `gate: review` with a `parity:` counts line) return blocks; the main thread composes Gates 1, 2,
+    3 and 5. Gate 5 is two-faced. New saves: `pinning/pinned-tests.txt`, `pinning/tree-check.txt`,
+    `batches/batch-<n>-tests.txt`, `parity/REPORT.md`.
+  - **Lint:** `contractLint.gateBriefs` declares `commands/port.md` (labels `1` to `6`). No new
+    fixture. e2e scenario `17-port-gate-brief` runs an in-repo port fresh through all 6 gates.
+- **Gate brief for `/sd:perf` (SW-110, SW-96 part 3 of 5)** - every `/sd:perf` gate (1-8, all
+  HARD) writes a brief to `.specs/PERF-<slug>-<YYYYMMDD>/gate-briefs.md`, prints it verbatim and
+  offers `details <target>`. Gate count unchanged, HARD gates list no override and the `CL305` allow
+  comment is untouched (ADR 0027).
+  - **Single source:** `sd-gate-brief` "Per-workflow parts" gains a `/sd:perf` part. It reuses the
+    spec-approval, review and two-face shapes by reference; new lines exist only for baseline
+    against target, the hotspot list and keep-or-revert per hypothesis with its measured delta.
+    `commands/perf.md` reads the skill in Phase 0 and names it at each gate.
+  - **Measured numbers come from the saved file:** a brief reads its figures from the artifact
+    under `04-artifacts/`, with unit and run count, and `details measurement` / `details output`
+    print those files verbatim. New saves: `attempt-<N>-tests.txt`, `final-<ts>.json`,
+    `final-tests.txt`; baseline and attempt files now hold each run's figures.
+  - **Sources:** `sd-spec-architect` (Gate 1) and `sd-reviewer` (Gate 8, `perf-final` now returns
+    `gate: review` as `bug-fix-final` does) return blocks; the main thread composes Gates 2 to 7.
+    Hypotheses are numbered `H<n>a`, `H<n>b` per hotspot. Gate 5 is two-faced; on a red attempt
+    the revert still happens first and the gate then waits for `continue`.
+  - **Lint:** `contractLint.gateBriefs` declares `commands/perf.md` (labels `1` to `8`). No new
+    fixture. e2e scenario `16-perf-gate-brief` reaches all 8 gates on the happy path.
+- **Gate brief for `/sd:rca` (SW-111, SW-96 part 4 of 5)** - every `/sd:rca` gate (1, 2, 3, all
+  HARD) writes a brief to `.specs/RCA-<slug>-<YYYYMMDD>/gate-briefs.md`, prints it verbatim and
+  offers `details <target>`. Gate count unchanged, no code change in the workflow (ADR 0026).
+  - **Single source:** `sd-gate-brief` "Per-workflow parts" gains a `/sd:rca` part. The hypothesis
+    lines and the `tree` / `H<n>` targets are the `/sd:bug` ones by reference, read from
+    `00-spec.md`; new lines only for the incident (`Incident`, `Window`, `Timeline`, `Impact`,
+    `Recent changes`, `Evidence`, `Gaps`, `Explains`, `Timeline fit`) and new targets `timeline`,
+    `impact` and `rootcause`. `commands/rca.md` reads the skill in Phase 0 and names it at each gate.
+  - **Sources:** the main thread composes all three briefs. No agent or hook changes; the
+    architect's block for the empty skeleton is unused.
+  - **Lint:** `contractLint.gateBriefs` declares `commands/rca.md` (labels `1`, `2`, `3`). No new
+    fixture: the shapes are pinned by the feature and bug ones. e2e scenario `15-rca-gate-brief`.
+- **e2e `transcript-not-matches` assertion for narration (SW-113, SW-96 rollout)** - a regex
+  must match no main-thread assistant text block of any turn, so an ID in phase narration,
+  escalation narration or the closing summary fails a run, not only an ID in `gate-briefs.md`.
+  Tool calls, tool results, thinking blocks and subagent transcripts are not read.
+  - **One extraction path:** `Get-MainThreadTextBlocks` now returns `{Turn, Text}` and a shared
+    `Get-RunMainThreadTextBlocks` resolves the run's sessions for both transcript assertions.
+  - **Never vacuous:** no transcript, or zero text blocks, fails with that reason; a hit names
+    its turn and a short excerpt.
+  - **Scenarios:** 02 (`ESC-*`, lint/verify code), 13 and 14 (those and `path:line`) reuse the
+    patterns their `file-not-matches` on `gate-briefs.md` already use.
+  - **`-SelfTest`:** 14 offline cases (ID in text fails and names its turn; the same ID in a tool
+    call, tool result, thinking block or subagent passes; no transcript and zero text fail).
+  - `tests/e2e/README.md` states the exception to "no assertion may match model-written wording".
+- **Gate brief for `/sd:refactor`, and `details` at Gate Re-plan (SW-109, SW-96 part 2 of 5)** -
+  every `/sd:refactor` gate (1-6 HARD, plus the conditional Gate Re-plan) writes a brief to
+  `.specs/REF-<slug>-<YYYYMMDD>/gate-briefs.md`, prints it verbatim and offers `details <target>`.
+  Gate counts unchanged (ADR 0025).
+  - **Single source:** `sd-gate-brief` "Per-workflow parts" gains a `/sd:refactor` part (targets
+    `invariants`, `coverage`, `impact`, `output`, plus the task ID, `plan` and `risks` targets).
+    `commands/refactor.md` reads the skill in Phase 0 and names it at each gate.
+  - **Sources:** Gates 1 and 4 reuse the architect's `gate: spec` / `gate: plan` blocks (Gate 4's
+    task table gains a `Batch` column); Gate 6 reuses `gate: review`, which gains an optional
+    `invariant:` line; the main thread composes Gates 2, 3 and 5. Gates 2, 3 and 5 get two faces
+    with slash option sets. Phase 5 saves each batch's test output and Phase 6 measures tests,
+    lint and coverage itself, both under `04-artifacts/`.
+  - **Gate Re-plan offers `details`** in `/sd:feature` and `/sd:refactor`, on the shared question
+    line `sd-replan-loop` owns. Its section heading is now `## Gate Re-plan - R<n> (pass <p>)` and
+    its shown lines gain `Risk:`. Amends ADR 0018 decision 5. No hook change: stop-gate reads no
+    reply in a Re-plan section.
+  - **Lint:** `contractLint.gateBriefs` declares `commands/refactor.md`,
+    `skills/sd-replan-loop/SKILL.md` and Re-plan `details` for `commands/feature.md`. New
+    fixtures `cl307-replan-details-dropped` and `fp-cl307-two-face-coverage-gate`; e2e scenario
+    `14-refactor-gate-brief`, whose date-stamped spec ID needed `*` in e2e assertion paths
+    (`run-e2e.ps1` resolves it to exactly one match, checked by `-SelfTest`).
+- **Gate brief for `/sd:bug` (SW-96, part 1 of 5)** - every `/sd:bug` gate (1, 2 HARD, 3a, 3, 4,
+  5) now writes a brief to `.specs/BUG-<arg>/gate-briefs.md` and prints it verbatim, as
+  `/sd:feature` does, and all six offer `details <target>`. Gate count unchanged.
+  - **Single source:** `sd-gate-brief` gains a `## Per-workflow parts` section with the `/sd:bug`
+    headings, shown lines and `details` targets (`repro`, `tree`, `H<n>`, `rootcause`, `output`,
+    `fix`). `commands/bug.md` reads the skill in Phase 0 and only names it at each gate.
+  - **Sources:** Gate 1 from a new architect block `gate: symptom`; Gate 5 reuses the `/sd:feature`
+    Gate 3 shape and the reviewer's `gate: review` block, now also returned by `bug-fix-final`;
+    the main thread composes Gates 2, 3a, 3 and 4 from what it already wrote. `sd-debugger` is
+    unchanged. Phase 4 saves the failing run's output to `04-artifacts/repro/` for `details output`.
+  - **Wording:** hypothesis IDs and bug severity become allowed handles; escalation narration and
+    the new close-out summary follow the no-internal-ID rule.
+  - **Lint:** `contractLint.gateBriefs` declares all six `/sd:bug` labels; fixtures
+    `cl307-sub-gate-label` and `fp-cl307-hard-gate-details`. e2e scenario `13-bug-gate-brief`.
+    ADR 0024. stop-gate's bug rules are unchanged (follow-up).
+- **`SL069`: a covering task needs a witness test at plan time (SW-107)** - `/sd:spec validate`
+  now flags a task block whose `Covers` is not `none` and that has neither a legacy `Test` value nor
+  a path-like token in `Acceptance`, instead of leaving it for `/sd:verify` to fail in Phase 6. One
+  SW-105 round-1 run failed `VF020` exactly this way.
+  - **One definition:** the witness test is defined once, in a new "Witness test" section of
+    `sd-atomic-task-format`. `SL069` and `VF020` both point at it; the copy in `verify.md` is now a
+    pointer, and `verify.md` Phase 0 reads that section. `VF020`/`VF021` check what they checked.
+  - **BLOCK, not WARN:** `VF020` is BLOCK on the same condition, so `SL069` adds no new failure, it
+    moves one earlier. No spec predating the lean format fires it: a legacy block names its witness
+    in `Test`. It takes the last ID of the `SL060`-`SL069` band.
+  - **Architect self-check:** `sd-spec-architect` `STEP = expand` checks the blocks it is about to
+    write and names the test in `Acceptance`; a criterion with no test in the outline goes through
+    the existing `needs-input` / Gate Re-plan path. No new gate and no new step for the user.
+  - **Fixtures:** `legacy-test-field.md` and `covers-none-no-witness.md` join `lean-test-in-acceptance.md`
+    (pass) and `lean-no-test.md` (fail) in `tests/task-format/fixtures/`. Scenario `05` seeds
+    `FEAT-BROKEN-019` and asserts `SL069` on it and not on `FEAT-BROKEN-014`, `-017` or `-018`.
+  - **Example fix:** `examples/lean-task-format/FEAT-todo-priority` T03 and T06 covered criteria and
+    named no witness, so `VF020` would have failed them; both now name one, with the file still 66 lines.
+- **SW-92 follow-ups (SW-105)** - the outline-first plan's five open items, all closed:
+  - **Phase 6 re-plan path:** `/sd:verify` finding an uncovered criterion no longer sends
+    `/sd:feature` "back to Phase 3". It enters Gate Re-plan with a new `Phase: verify` value; the
+    architect appends the new task with `Revised-by` and no outline row, which `SL068` exempts. The
+    approved outline stays immutable, and the gate count stays 3. Fixtures
+    `added-task-revised/` (PASS) and `added-task-unmarked/` (BLOCK `SL068`) record both sides.
+  - **e2e `02` is green 3 times in a row:** five earlier runs were all red, with Bash and PowerShell
+    denials on shapes a prefix rule cannot cover. A new probe, `probe-permission-posture.ps1 -Probe
+    shell-shapes`, showed the grant works where it names the command and that no rule covers a
+    redirect. So `02` now also grants `npm run test` and the PowerShell forms of `npm test`; its
+    prompt states which shell forms are refused; and `sd-gate-brief` and both `stop-gate` twins say
+    to record a gate `Reply:` line with the Edit tool (the reason text changes in 8 fixtures and
+    ADR 0021). Three runs passed 25/25 with no Bash or PowerShell denial in any transcript. Four
+    spec-gate fixtures hold the redirect and pipe cases for both tools. `06`-`08` were not widened.
+  - **Live `SL068` coverage:** scenario `05` seeds `FEAT-BROKEN-018` (a block whose `Files` drifted
+    from its outline row) and asserts `SL068` on it and not on `FEAT-BROKEN-014` or
+    `FEAT-BROKEN-017`, with new assertion types `output-matches` and `output-not-matches` checked
+    offline by `-SelfTest`. The first live run found `SL068` on 018 only but failed an assertion that
+    assumed one line per finding; the assertions now match inside a finding block and passed 30/30.
+  - **`ESC-FEAT-03b` evidence:** probe case `feat03b` seeds an unresolved Open question so Gate 2
+    shows Face B deterministically. Its live run served the Phase 3b expansion with `model=opus` on
+    `claude-opus-5-5` and the outline architect on `claude-sonnet-5-5`; the control escalated nothing.
+  - **`approve split` run once:** scenario 12 plus a second turn `approve split` (kept out of the
+    suite) archived the parent, created three `draft` children linked by `spawns` / `spawned-by`,
+    and left the parent with `## Outline` and no `02-tasks.md`.
+- **Outline-first plan for `/sd:feature` (SW-92, ADR 0022)** - Phase 3 now has two steps. In
+  Phase 3a the architect writes `01-plan.md` with a `## Outline` table: one row per task, with ID,
+  title, `Files` and `Covers`. Gate 2 approves that outline on both faces, so decompose is decided
+  before any full task block exists. Complexity triage measures the outline and derives layers
+  from `Files`. In Phase 3b the architect expands the approved outline into `02-tasks.md` in one
+  write, with no new gate. A material divergence from the outline goes through Gate Re-plan
+  (`Phase: expand`); the outline itself is never edited. Changes:
+  - **Gates:** the gate count stays 3.
+  - **State machine:** two new resume states, `outline-drafted` and `outline-approved`. Legacy
+    specs resolve to the same states as before.
+  - **Escalation:** `ESC-FEAT-03` escalates the outline. `ESC-FEAT-03b` now escalates the
+    expansion after `no-split` instead of re-running the plan.
+  - **Gate 2 brief:** `details <task ID>` prints the task's outline row until `02-tasks.md`
+    exists.
+  - **`/sd:spec`:** new rule `SL068` (BLOCK) flags task blocks that disagree with the approved
+    outline without a `Revised-by`. `SL020` accepts an `in-progress` feature that has an outline
+    but no `02-tasks.md` yet. `show` reports an outline that has not been expanded.
+  - **Hooks:** `stop-gate` FEAT-G2 counts "`02-tasks.md` expanded from the outline" as evidence
+    that Gate 2 was passed. `session-context` gives a phase hint for both outline states. Both
+    hooks change in bash and PowerShell.
+  - **Tests:**
+    - 6 hook fixtures, plus 4 `tests/outline-agreement/` conformance cases.
+    - e2e `02`, `09` and `10` assert the outline. `09` and `10` also assert that Gate 2 is
+      presented with no `02-tasks.md`.
+    - New scenario `12-resume-outline-complexity` proves Gate Complexity fires with no task block
+      written.
+- **stop-gate rules for `/sd:feature` (SW-100, ADR 0021)** - `stop-gate` now checks feature
+  Gates 1, 2 and 3 against `gate-briefs.md`. It blocks a stop when the spec is past a gate (status
+  moved on, a task done, a passing `06-verify.md`) and no section for that gate has an approving
+  `Reply:` line. Any reply other than `details`, `refine`, `abort`, `address`, `approve split` or
+  `no` approves, so a reply in the conversation language counts. A spec with no brief, or a gate
+  before the brief's first section (a resumed or pre-SW-89 spec), is never checked. The reason
+  tells the model to record a reply the user already gave, or to return to the gate. The fixture
+  `allow-feature-type` becomes `allow-feat-no-briefs`; 16 new fixtures and 14 smoke cases per
+  platform cover the rules. Still opt-in via `hooks.stopGate.enabled`; latency unchanged within
+  budget.
+- **Contract-lint rule CL307 for gate-brief wiring (SW-101)** - a new BLOCK rule checks the
+  wiring SW-89 added to `/sd:feature`. `contractLint.gateBriefs` declares which gate blocks name
+  `sd-gate-brief` and which offer `details`, and the rule checks both directions, like CL304. It
+  also checks each option set, so Gate 2 cannot lose `details` on one face. Gate Re-plan has a
+  brief but no `details` (ADR 0018). Four fixtures cover it; the engine tree is clean under both
+  linters.
+- **e2e gate replies as their own turns (SW-103)** - a scenario may carry `replies.txt`, one reply
+  per line. `run-e2e.ps1` sends each one with `claude -p --resume` on the same session, so a gate
+  ends a turn the way it does with a person. `02-feature-happy` now stops at each gate and gets
+  `yes` three times, then the constitution probe as a last turn. It passes 22/22, and all three
+  gate briefs reach the chat byte-for-byte (they printed 0 lines under the single scripted turn).
+  The medium-size run (7 tasks) did the same, 5/5.
+  Cost in `-ResultsFile` is the last turn's, since the CLI reports a resumed session's cumulative
+  cost; each turn's raw figure is kept in `turnCostsUsd`. `-SelfTest` adds three multi-turn
+  transcript cases.
+- **Gate brief printed, and checked (SW-99, ADR 0020)** - `sd-gate-brief` now defines printing:
+  the brief's shown lines appear in the main thread's own reply text, as one text block after the
+  write. A Write of the file, or a sentence saying the gate was shown, does not count, in headless
+  runs too. The user-facing rule now covers the whole turn, closing summary included, which names
+  tests and files instead of `path:line`. Every phase is narrated on entry with one
+  `Phase <n> - <what it does>` line. New e2e assertion `transcript-contains-section`: each
+  `gate-briefs.md` section's shown lines must appear verbatim in one main-thread text block. It
+  compares artifact text, not model wording, and a scenario using it keeps its session.
+  `02-feature-happy` uses it, and `-SelfTest` checks it offline on six built transcripts (printed
+  passes; write-only, subagent-only, paraphrased, no transcript, no section fail). The first
+  headless re-measure still printed 0 brief lines, so `02` now fails that one assertion; IDs and
+  `path:line` in chat dropped to 0, and phases 0-6 are narrated. A probe that stops at Gate 1
+  printed its brief byte-for-byte, so the single scripted turn is the cause; SW-103 follows up.
+- **Gate brief gaps closed (SW-102, ADR 0019)** - `details <target>` on Gate 2 (both faces) and
+  Gate 3 of `/sd:feature`: `details T02` prints that task's full block, `details plan` the plan and
+  `details risks` the plan's risks and the impact map's risk assessment, verbatim; a bare `details`
+  works as before and lists the targets. The brief is written in the user's conversation language
+  and printed as the same text, so "verbatim" stays a byte copy; headings, `Reply:`, option tokens,
+  IDs and paths stay English, as do all other spec files. A Gate 2 face lists only decisions the
+  plan adds, not ones the approved spec already settles. The 10-line cap is confirmed over the
+  ticket's "about 15". e2e `02-feature-happy` also asserts a `Reply: yes` line in the briefs.
+- **Gate brief for `/sd:feature` (SW-89, ADR 0018)** - new skill `sd-gate-brief` (skills 11 ->
+  12). Each gate now writes what it shows to an append-only `.specs/<ID>/gate-briefs.md`, one
+  section per gate pass, then prints that section verbatim. The SW-88 baseline found headless runs
+  printed no gate text while claiming they had. A brief has at most 10 lines plus one row per
+  task: the top 3 decisions by impact and reversibility, each with a recommended default, and the
+  rest collapsed into one line that the new `details` option expands. Gate 3 lists blocking
+  findings, counts warnings (default: log as follow-ups) and logs suggestions without asking.
+  `sd-spec-architect` and `sd-reviewer` return `GATE_BRIEF` blocks; the reviewer stays read-only.
+  No internal rule, criterion or section ID appears in any user-facing text, escalation narration
+  included. The gate count stays 3. `/sd:spec status` lists the new file, and e2e
+  `02-feature-happy` asserts it.
+
+### Changed
+- **`sd-model-escalation` is split so a command reads only its own rows (SW-97)** - every
+  escalating command read the whole 24.6 KB skill in Phase 0, including resumes, to apply a few
+  rows, and the three agents that load it through `skills:` got all of it on every call.
+  - **Layout.** `SKILL.md` keeps the shared core: ladder, invariants, how the override is applied,
+    rule-ID format, precedence, logging contract, plus an index of the per-workflow files. Each
+    workflow's rows and decision points (per task, per round, per run) move to a file beside it:
+    `feature.md`, `bug.md`, `rca.md`, `refactor.md`, `perf.md`, `port.md` (also read by
+    `/sd:explore --port`). Why each row exists moves to `rationale.md`, which no workflow reads at
+    runtime. No rule ID, trigger, target model or decision rule changed. The text moved unchanged,
+    except that a paragraph covering two workflows was split between their files.
+  - **Reads.** `/sd:feature` Phase 0 now reads 10.9 KB (44%), and the agents load 7.9 KB (32%).
+    Each command's Phase 0 names its file; bug, refactor and perf also list every phase their rows
+    fire at (each named only one before).
+  - **contract-lint (both twins).** CL602/CL604 read the trigger rows from `SKILL.md` and every
+    `.md` file beside it, and report a finding in the file that holds the row. A row ID declared in
+    two of the skill's files is a new CL602 finding. Three fixtures: `fp-cl602-split-skill`,
+    `cl602-split-file-extra-row`, `cl602-row-declared-twice`.
+  - **validate.** The install count for `skills/sd/` counts every file of a skill folder, not only
+    `SKILL.md`; the documented skill count is unchanged (Check 7 still globs `SKILL.md`).
+- **Narration names code, not line ranges (SW-130)** - an e2e `17` run printed "Lines 5-7 match the
+  donor", a citation by line number the user cannot follow. `sd-gate-brief` "Cite evidence by
+  name, not by line" now says a bare "line 12" or "lines 5-7" is no more a name than `path:line`,
+  and that `/sd:port` names the donor member a task reproduces; a snapshot range stays in
+  `Pattern refs` and `details` excerpts. A matching anti-pattern is added.
+  - **No e2e assertion.** "Lines 5-7" is wording, not an ID class: a pattern for it would also
+    match ordinary prose ("3 lines changed"), which `tests/e2e/README.md` forbids. The `path:line`
+    pattern keeps covering `file.ext:N` and `file.ext:N-M`.
+- **`/sd:bug` Gate 2 says when a reproduction was traced, not run (SW-127, ADR 0034)** - in a live
+  run of e2e `13-bug-gate-brief`, the HARD Gate 2 brief said `confirmed locally` for a bug that
+  had only been traced through the code, and `yes` approved it. The value list had nothing
+  honest to pick.
+  - **New value.** The brief's `Reproduction:` line gains `traced, not run`. `confirmed locally`
+    now needs a run the session made, with its output saved under
+    `04-artifacts/repro-evidence/` and named on `Evidence:`; `intermittent` needs that run or the
+    saved log evidence.
+  - **Phase 2 runs the trigger when it can**, through a project command or a Reproduction step,
+    and saves the output. When nothing can run, it does not write a test into the source tree to
+    get one; Phase 4's failing test is the first run.
+  - **Unchanged:** the Gate 2 options, the meaning of `yes` (the user's own confirmation), the
+    stop-gate rules and `contractLint`. Gate 4 already requires a failing test before any fix.
+  - **Live:** e2e 13 green, 20/20, $1.22, 289 s (`claude` 2.1.325, Windows). Its Gate 2 brief now
+    reads `Reproduction: traced, not run - the allowed test command exercises no 200-character
+    title`, and its `transcript-contains-section` check, red in the SW-124 run, passed.
+- **Quiet `/sd:feature` close-out - at most one question (SW-91)** - Phase 6 collects AC
+  evidence itself: an `AC-<n>` box is ticked, with a citation in `05-retro.md`, only when every
+  covering task is `done`, has an existing witness test and the Gate 3 suite was green; otherwise
+  it stays unchecked, is reported, and `/sd:verify` still fails on the unchecked criterion.
+  Deferred follow-ups go to `05-retro.md` without asking. The old per-item "reserve an ID?"
+  prompt is replaced by one question, asked only when there is at least one:
+  `N follow-ups were deferred - reserve spec IDs? (yes / no)`. The state machine gains a
+  `review-passed` row (all tasks checked and an approving `Reply:` in the Gate 3 section) that
+  resumes at Phase 6. Three seeded e2e scenarios cover it: `18-closeout-quiet` (zero questions),
+  `19-closeout-followup` (exactly one) and `20-closeout-unearned` (an uncovered criterion stays
+  unchecked and verify fails).
+- **Lean task format - five core fields (SW-93, ADR 0023)** - `sd-atomic-task-format`'s task
+  block now requires only `Files`, `Acceptance`, `Covers`, `Depends on` and `Status`. Reconciled
+  with ADR 0022's outline shape rather than redesigned. Changes:
+  - **Optional with a default:** `Estimated complexity` (default `M`) and `Reversibility`
+    (default `trivial`) are written only when they differ from their default. `Pattern refs` is
+    required only when a `Files` entry is marked `(new)` or `(new symbol)` - restoring the rule a
+    prior tightening had relaxed to "every task". An absent field is read as its default, never a
+    finding.
+  - **Removed:** `Layer` and `Step type`. A reader derives a path's layer from `Files` instead of
+    a copied value. `Conflicts with` becomes refactor-only.
+  - **Folded in:** `Test` folds into `Acceptance`'s witness-test path; a legacy `Test` field is
+    still read when present.
+  - **`/sd:spec`:** `SL060` fires only when a `(new)`/`(new symbol)`-marked `Files` entry has no
+    `Pattern refs` - not on every task. `SL068` drops a trailing marker before comparing a block's
+    `Files` to its outline row.
+  - **`/sd:verify`:** `VF020`/`VF021` read the witness test from `Acceptance` when no legacy
+    `Test` field is present.
+  - **Escalation:** `ESC-FEAT-04`/`04b` and `ESC-REF-05`/`05b` state explicitly that an absent
+    `Estimated complexity`/`Reversibility` reads as its default and never fires.
+  - **`01-plan.md`:** drops `Phased overview`, `Sequencing rationale` (folded into `Approach`) and
+    `Coverage map` as authored sections; the multi-row complexity self-assessment becomes one
+    `Complexity:` line.
+  - **Hooks:** no change. `handoff-integrity` already strips a trailing `(...)` note from each
+    `Files` entry, so the new markers were silently compatible; `stop-gate` and `session-context`
+    never read a field this ADR touches.
+  - **Legacy compatibility:** an 11-field block authored before this ADR still parses and is read
+    as written. No legacy fixture gains a new finding.
+  - **Tests:** 5 new `tests/task-format/` fixtures, plus one each under `tests/revision-log/` and
+    `tests/outline-agreement/`, and a `tests/hooks/` handoff-integrity case. `examples/` gains a
+    lean/legacy line-count comparison (`examples/lean-task-format/`) and a fourth
+    `spec-lint-fixture` matched pair for the narrowed `SL060`. e2e `02`, `05`, `06` and `08`
+    exercise the lean format; `07` stays legacy on purpose.
+- **`ROADMAP.md` and the README roadmap section list Codex support as a planned item (#42)** -
+  landed on `main` after 1.7.0 and is merged into this release.
+
+### Removed
+- **Shipped follow-up dropped from `docs/engineering-notes.md`** - the case-sensitivity row shipped in
+  SW-137 and was the last one under "Worth a ticket first", so that section goes too.
+- **`docs/superpowers/` (third-party plugin plans and design specs)** - the plans for shipped work
+  had become copies of the code. The design rationale, hook bash/pwsh parity rules and open
+  follow-ups found nowhere else (re-checked against the current hooks) move to the new
+  `docs/engineering-notes.md`, linked from the Hooks section of `CONTRIBUTING.md`. ADR 0010 gains
+  a note; `historicalExclusions` drops the path.
+
+### Fixed
+- **The verify gate reads the row an edit closes, not only the edit's text (SW-139)** - `spec-gate`
+  Rule 0 read only the new text of an index edit. An Edit that sent the status cell and a title
+  naming a verified feature (`| done | ... see FEAT-b |`) closed an unverified FEAT-a row. A
+  status-cell-only Edit carried no ID at all, so only Rule 1 stopped it: allowed when the index is
+  not in `paths.protected`, and denied for a verified feature when it is.
+  - **Rebuild.** Both twins now apply the edit to the on-disk index, as Rule 0b already did, and
+    gate every feature row whose Status cell becomes `done`. That also catches a MultiEdit chain,
+    `replace_all`, and an Edit with an empty `new_string` that deletes its way to `done`. The jq
+    definitions are shared by Rules 0 and 0b in bash, as the pwsh helpers already were.
+  - **Fallback.** The SW-138 fragment scan still runs, and its IDs are added to the rebuilt ones,
+    so an edit the rebuild cannot apply, or a linked ID cell, is checked as before.
+  - **Metrics.** A transition only the rebuild sees gets its `spec_transition` event.
+  - 8 new conformance fixtures. Existing goldens that change: a verified status-cell-only close-out
+    is now allowed (`allow-index-done-partial-status-cell-verified`, renamed from `block-...`); a
+    status-cell-only close-out of an unverified custom-prefix feature is denied by Rule 0 instead of
+    Rule 1 (`block-index-done-custom-prefix-status-cell`); and the shifted-cells case also names the
+    row that really closes (`block-index-done-partial-shifted-cells`). One golden gains only the
+    new `spec_transition` event (`block-index-done-partial-no-leading-pipe`).
+- **The verify gate reads the spec ID from the row's ID cell (SW-138)** - `spec-gate` Rule 0 took the
+  first feature ID anywhere on a `done` line. Closing a BUG row titled "regression of FEAT-c" was
+  denied because FEAT-c had no passing `06-verify.md`, and text naming a verified feature before a
+  row hid the unverified feature that was being closed. Both twins now read a full row's ID cell.
+  - **Already-done rows.** The on-disk index is read the same way. Before, a closed BUG row whose
+    title named a feature made that feature look closed, so Rule 0 skipped its close-out.
+  - **Partial rows.** An Edit that sends only part of a row is still matched by the first feature ID
+    on the line, so none of them is more permissive than before.
+  - **Whitespace.** A `done` cell padded with a non-ASCII space (NBSP) was a done row in pwsh only.
+    The bash twin now matches it too.
+  - 10 new conformance fixtures.
+- **`refine` at a plan gate revises the plan (SW-135, ADR 0039)** - it called the architect in the
+  mode that may edit only `00-spec.md`, then planned again without the feedback, so "split T02"
+  became a spec edit or was lost. `/sd:feature` Gate 2 (both faces) and Face S, `/sd:port` Gate 4 and
+  `/sd:refactor` Gate 4 now call `TASK = plan` with the new Mode 2 input `PLAN_FEEDBACK`, and the
+  plan on disk is revised instead of written again. Feedback that needs a spec change comes back as
+  `needs-input`: the spec is edited first, then the plan. The coverage count runs after every
+  revision. New e2e `26-feature-plan-refine`, with a `file-body-unchanged` assertion type.
+- **The verify gate follows a custom feature prefix (SW-136)** - `spec-gate` matched a literal
+  `FEAT-` in Rule 0 and Rule 0b, so with `spec.prefixes.feature` set to, say, `STORY` a feature row
+  moved to `done` with no passing `06-verify.md`. Both twins now build the pattern from the
+  configured prefix (default `FEAT`), and the bash complexity-split metric uses it too, as pwsh
+  already did. In that project a literal `FEAT-n` row is an ordinary row.
+  - **Case.** The pwsh twin accepted a lowercase prefix that bash rejects, which left the gate off
+    there. Both now reject it. The pwsh done-ID match is case-sensitive too, so a title word such
+    as `story-points` is not read as a spec ID.
+  - 9 new conformance fixtures.
+- **The hook conformance harness compares case-sensitively (SW-137)** - `run-conformance.ps1`
+  matched each twin's normalized decision against the golden with `-eq`, which ignores case, so a
+  twin that printed `"Block"` where the golden says `"block"` passed. The golden match, the rotated
+  `.1` match, the `hookEventName` and reason-halves checks now use `-ceq`/`-cne`, and the
+  prompt-router and subagent-retro normalizers read hook output with `-cmatch`. `-SelfTest` gains a
+  second stub: the real bash spec-gate with one character's case changed, which must fail. Every
+  existing fixture still passes unchanged.
+- **`/sd:port` counts criterion coverage before Gate 4 and re-plans at close-out (SW-134)** -
+  e2e `17-port-gate-brief` run 1 passed all 6 gates, then failed `/sd:verify`. The run had a
+  criterion about the port as a whole (the donor left untouched, imported by nothing) that no task
+  covered, and close-out had no route out. ADR 0037.
+  - **Gate 4.** Phase 6 step 5 has the main thread count the criteria listed in no task's
+    `Covers`, as Phase 4 counts `unmapped`. On a miss the architect gets one `refine` call. Gate 4
+    shows the count, the brief names each gap in plain words, and `yes` is refused while it is
+    above 0. Gate 4 stays an ordinary gate. A new `SL` rule was rejected because it overlaps the
+    deferred SW-90.
+  - **Whole-port criteria.** Phase 6 step 3 puts them on the last task of the last batch, whose
+    `Acceptance` names a pinned test or the parity index as the witness.
+  - **Close-out.** Phase 9 step 2 routes an uncovered criterion to Gate Re-plan (`Phase: verify`,
+    `sd-replan-loop`), a conditional gate like feature's and refactor's. The manifest adds
+    `Re-plan` to port's `conditional`, `briefs` and `details`. The always-on count stays at 6. On
+    approval the stale `04-artifacts/parity/` is removed, so the re-run batch, Gate 5, Phase 8 and
+    Gate 6 run again.
+  - **stop-gate (both twins).** Port specs now get the Gate Re-plan check. PORT-G6's later-phase
+    evidence is `06-verify.md records result: pass` (was: exists), the same as FEAT-G3, and
+    port's brief label order gains `R`. Three fixtures change that text, and two new ones cover
+    the port re-plan (`block-port-replan-no-reply`, `allow-port-replan-approved-rerun`).
+  - e2e `17` asserts `06-verify.md` records `result: pass`.
+- **`/sd:spec validate` keeps rule IDs only when it runs on its own (SW-119)** - `sd-gate-brief`
+  forbids a lint code such as `SL003` in a workflow's reply text. `/sd:spec` never reads that
+  skill, but `/sd:port` Phase 4 runs `validate` inside its own session before Gate 2. "Output" in
+  `commands/spec.md` now splits the two cases. Run on its own, the full report keeps its `SL` IDs,
+  because it is the only record and the ID is the only legal anchor for a `.specs/` finding (e2e
+  `05-spec-lint-validate` is unchanged). Run as a workflow step, it prints no report of its own,
+  and the workflow states the verdict and each finding in plain words. `commands/port.md` points
+  to that rule and does not restate it. `sd-gate-brief` is unchanged, so no ADR.
+- **`/sd:verify` Output no longer promises a summary a workflow never prints (SW-121)** - "Output"
+  asked for a full traceability summary in every case. In the 18 kept e2e transcripts since SW-116,
+  every run called `/sd:verify` from `/sd:feature` or `/sd:port` close-out, and none printed that
+  summary: the verdict and the `06-verify.md` path went into the workflow's closing summary, whose
+  shape is fixed at 5 lines in both workflows. "Output" now splits the two cases. Run on its own,
+  the command keeps the full summary and the `[OK]`/`[FAIL]` line. Run as a close-out step, it
+  prints no summary of its own, only one verdict line with the artifact path, and on fail the
+  uncovered criterion or failing tests in plain words. The `06-verify.md` format and the hooks are
+  unchanged.
+- **spec-gate denies a copy or move onto a protected path (SW-132)** - the shell-write rule knew
+  only `sed -i`, `perl -i`, `>`, `tee`, `Set-Content`, `Add-Content` and `Out-File`, so
+  `cp x .specs/index.md` or `Copy-Item x -Destination .specs/constitution.md` passed. Both twins
+  now treat `cp`, `mv`, `copy`, `move`, `cpi`, `Copy-Item` and `Move-Item` as copy segments and
+  check only the destination: `-t` / `--target-directory`, `-Destination` (or a 3+ letter prefix,
+  or its `:value` form), else the last positional, plus `<dir>/<source basename>` for a copy into
+  a directory. A copy from a protected path, and the SW-128 copies into `.specs/`, stay allowed.
+  Nine new conformance fixtures. Not covered: a move from a protected path (a delete, like `rm`),
+  the `mi` alias and a POSIX cluster such as `-rt`.
+- **e2e runner reads the claude 2.1.325 json output and keeps transcripts in the fake home
+  (SW-131)** - `--output-format json` now prints an array of every message (`system/init` ...
+  `result`) instead of one result object. `run-e2e.ps1` read `session_id` off the array, which
+  joined every element's ID, so turn 2's `--resume` refused it and every multi-turn scenario
+  stopped after turn 1. The runner now keeps the last `result` element; a single object passes
+  unchanged. Separately, an inherited `CLAUDE_CONFIG_DIR` (set by an app that hosts the parent
+  Claude Code session) outranks `HOME`, so the child wrote its transcript into the real
+  `~/.claude` and every transcript assertion failed with `no main-thread transcript found`. The
+  runner and the three probes now pin `CLAUDE_CONFIG_DIR` to `<fakehome>/.claude`.
+- **`/sd:port` copies the snapshot and the pinned tests byte for byte (SW-128)** - e2e
+  `17-port-gate-brief` landed on Gate 6 Case B because the Phase 5 pinned copy was retyped through
+  the `Write` tool and lost a no-break space, and another run's snapshot of a CRLF donor lost its
+  carriage returns (390 bytes became 375). The manifest hashed the retyped copy, so the loss was
+  invisible. `sd-port-fidelity` now has one "Byte-exact copies" rule: copy with the shell's file
+  copy, hash both sides, record the original's hash and size. Gate 1 and Gate 3 refuse approval on
+  a mismatch (`Pinned copies: <n> of <n>`). The e2e 17 prompt now allows `mkdir -p` and a plain
+  file copy into `.specs/`; its assertions are unchanged. ADR 0028 consequences updated. No hook
+  or lint change.
+- **`/sd:port` narration names a deviation in words, not by ID (SW-129)** - e2e
+  `17-port-gate-brief` went red on a bare `D01` in a progress line, twice in three runs ("D01 is in
+  the deviation table" while the tables were checked, "except for the D01 rename" in Phase 7),
+  although the SW-122 rule named progress lines: it let an ID into any line carrying its form, so
+  free prose had to remember the gloss. `sd-gate-brief` now prints a `D<NN>` only in brief text,
+  the valid-targets line or a re-ask, and the closing summary; phase and progress lines name the
+  change in words. `details D<NN>` and `add-deviation` are unchanged. ADR 0028 consequences
+  updated. No hook or lint change.
+- **`/sd:port` closing summary has a fixed shape (SW-126)** - e2e `17-port-gate-brief` went red at
+  32/33 again: the close-out line glossed `D01` in prose ("... became WHITESPACE (D01)") without
+  its `donor -> host` form, the third such slip in the summary. `sd-gate-brief` now gives the
+  `/sd:port` closing summary five fixed lines, with `Deviations applied:` carrying
+  `D<NN> <donor> -> <host>`. `commands/port.md` names the skill instead of listing fields. ADR
+  0028 consequences updated. No hook or lint change.
+- **A gate reply outside the offered options is refused, not mapped (SW-124)** - in a live run of
+  e2e `17-port-gate-brief` the model took a stray `yes` at port Gate 5 for `continue` and moved
+  on, and nothing in `sd-gate-brief` said what to do with a reply that is not an offered token.
+  The skill now says it once for every workflow: such a reply is never taken for the nearest
+  option, is recorded as `Reply: unrecognized - <reply verbatim>`, and the gate asks again. Both
+  `stop-gate` twins treat `unrecognized` as non-approving at every gate, with three new
+  conformance fixtures. See ADR 0033, which also records why the hook keeps its deny list.
+- **`/sd:port` plans the pinning-test re-point inside its batch (SW-123)** - live runs of e2e
+  `17-port-gate-brief` stopped short of `done`: the architect planned re-pointing the pinning test
+  from donor to host as a task of its own, in a second batch, so Gate 5 was shown twice and the
+  run ran out of replies. Nothing said who does the re-point, and a pinning file is not a `Host
+  path`, so the batching rule had no place for it. Phase 6 now puts it in the last task of the
+  batch whose host path the seam constructs, and calls a task that edits only pinning files a
+  planning defect; `sd-port-fidelity`, `sd-atomic-task-format` and the implementer's port section
+  say the same. Live e2e 17 now plans one batch and reaches `done`, 33/33. ADR 0028
+  consequences updated. No hook change.
+- **`/sd:port` target lists gloss deviation IDs (SW-122)** - a live run of e2e
+  `17-port-gate-brief` went red at 32/33: the `Targets offered:` line of the Gate 2, 4 and 6 briefs
+  showed a bare `details D01`, because the rule named only the valid-targets line and option tokens
+  are allowed handles. Reruns found the same slip in a progress line ("apart from the D01 rename")
+  and in a collapsed subsection ("None beyond D01."), so `sd-gate-brief` now states one rule
+  instead of a list of places: every `D<NN>` the user reads sits on the same line as its
+  `donor -> host` form, except in a verbatim `details` excerpt of an artifact; where the form
+  does not fit, the line names the change without the ID. The e2e assertion is unchanged.
+  ADR 0028 consequences updated. No hook change.
+- **Hook conformance is green again on `develop/v1` (SW-118)** - the `block-ref-g5-revert-only`
+  fixture needs `04-artifacts/coverage/after-refactor.txt` as its later-phase evidence, but the
+  `coverage/` rule in `.gitignore` kept that file out of the SW-108 commit, so CI saw a refactor
+  with no evidence past Gate 5 and the stop-gate allowed. The file is now tracked and
+  `.gitignore` re-includes `coverage/` under `tests/hooks/fixtures/`. No hook change.
+- **`/sd:verify` reply text carries no rule IDs (SW-116)** - the command told the model to report
+  findings as `VF0xx` and print the whole traceability table, which conflicts with the `sd-gate-brief`
+  "User-facing text" rule when `/sd:verify` runs inside a close-out (seen once: "Verification passed
+  (VF010-VF030...)"). `verify.md` now reads that section in Phase 0 and points at it for the reply:
+  checks, scenarios and criteria are named in plain words, the STOP messages say what is missing, and
+  the reply ends with the path of `06-verify.md`. The artifact is unchanged: it keeps the `VF0xx`
+  IDs, `SC-`/`AC-` IDs and `file:line` citations. Applies to a standalone run as well. `feature.md`
+  close-out no longer names `VF030`. No hook or gate-count change.
+- **`/sd:port` Gate 6 no longer blocks every port on its own pinning tests (SW-117)** - Phase 5
+  lists the files it writes on a `Pinning files:` line of `## Behavior pinning` and saves a pinned
+  copy of each under `04-artifacts/pinning/as-pinned/`. Phase 8 leaves them out of the changeset
+  path conformance reads and gives each a diff from its pinned copy; the reviewer blocks a hunk
+  outside what the pinning mechanism lets change (`sd-port-fidelity` "Pinning files"). A deviation
+  ID in a valid-targets line or the closing summary now carries its `donor -> host` gloss
+  (`sd-gate-brief`). ADR 0028 consequences updated.
+- **`run-e2e.ps1` no longer copies your CLI credentials by default (SW-106)** - it copied the real
+  `~/.claude/.credentials.json` into every fake home whenever the file existed. A copy forks a
+  single-use OAuth refresh token, so a sandbox run that refreshed it could log out the real CLI
+  (it did during SW-68), which is why SW-93 shipped without a live measurement. The harness now
+  mirrors the probes: auth comes from `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`, and the
+  file is copied only with the new `-CopyCredentials` switch, then removed from a fake home that
+  `SD_E2E_KEEP` or `SD_E2E_TRANSCRIPT` keeps. With no variable and no switch the preflight exits 2
+  and says so. `authMode` in `-ResultsFile` now names the credential the child `claude` was
+  handed (it used to say `subscription (~/.claude/.credentials.json)` for a file holding only MCP
+  tokens), and says the key wins when both variables are set. `-SelfTest` checks the plan offline
+  first: a variable means no copy, nothing set means exit 2, the switch means a copy. The nightly
+  is unchanged, since it authenticates from variables only. `ANTHROPIC_API_KEY` alone, with no
+  file, is still unverified. The run this unblocks is recorded in
+  `docs/spikes/SW-93-lean-format-measured.md`: plan + tasks for the SW-88 medium scenario are 111
+  lines against SW-88's 401, so SW-93's 50% criterion is met (n = 2, one complete run).
+- **`sd-gate-brief` no longer offers `details` at Gate Re-plan (SW-104)** - the skill now says
+  only Gates 1, 2 and 3 offer `details`, matching ADR 0018 and `contractLint.gateBriefs`.
 
 ## [1.7.0] - 2026-10-01
 
@@ -1813,7 +2517,8 @@ Each hook ships in two flavours:
 - Operating systems: Windows 11 + PowerShell 5.1 / 7.x, macOS 13+, Ubuntu 22.04+.
 - Optional MCP servers: Atlassian, Context7, sequential-thinking, GitNexus, MSSQL, Playwright, Tavily.
 
-[Unreleased]: https://github.com/developzoneio/specwright/compare/v1.7.0...HEAD
+[Unreleased]: https://github.com/developzoneio/specwright/compare/v1.8.0...HEAD
+[1.8.0]: https://github.com/developzoneio/specwright/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/developzoneio/specwright/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/developzoneio/specwright/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/developzoneio/specwright/compare/v1.4.0...v1.5.0

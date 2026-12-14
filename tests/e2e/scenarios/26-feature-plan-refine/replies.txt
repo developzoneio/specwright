@@ -1,0 +1,3 @@
+# One reply per turn (SW-103), sent with --resume to the same session. One line each.
+# Gate 2 - feedback on the plan alone: the spec names no test file, so nothing in it has to change.
+refine put the tests for both counts in a new file, tests/todo-counts.test.js, and leave tests/todo-service.test.js as it is

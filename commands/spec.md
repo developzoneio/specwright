@@ -68,8 +68,9 @@ Behavior:
 2. Read `00-spec.md`. Display:
    - Frontmatter (id, type, status, created, jira/severity if present).
    - First H2 (title or "Why").
-   - Status of each phase artifact: which of `00-spec.md`, `01-plan.md`, `02-tasks.md`, `03-decisions.md`, `04-artifacts/`, `05-retro.md`, `06-verify.md` (written by `/sd:verify`; gates the `done` transition) exist.
-3. If `02-tasks.md` exists, show task completion count `N/M`.
+   - Status of each phase artifact: which of `00-spec.md`, `01-plan.md`, `02-tasks.md`, `03-decisions.md`, `04-artifacts/`, `05-retro.md`, `06-verify.md` (written by `/sd:verify`; gates the `done` transition), `gate-briefs.md` (the append-only record of what each gate showed; `/sd:feature` only, per **sd-gate-brief**) exist.
+3. If `02-tasks.md` exists, show task completion count `N/M`. Otherwise, if `01-plan.md` has a
+   `## Outline` table, show `outline: <n> tasks, not expanded`.
 4. Print folder URL: `file://<absolute path>`.
 
 ---
@@ -249,12 +250,17 @@ Behavior:
    - Placeholder discipline (see "Placeholder tokens" below).
    - Expected files present per status:
      - status >= `in-progress` -> `01-plan.md` and `02-tasks.md` exist (feature, refactor, and
-       port only; bug, perf, and rca do not produce plan/tasks artifacts).
+       port only; bug, perf, and rca do not produce plan/tasks artifacts). One state is exempt from
+       the `02-tasks.md` half: a feature spec at `in-progress` whose `01-plan.md` has a
+       `## Outline` table. Gate 2 approved its outline and `/sd:feature` Phase 3b has not expanded
+       it yet (ADR 0022). At `done` both files are required.
      - status == `done` -> `05-retro.md` exists with at least one entry.
    - Index row matches frontmatter status.
    - Transition history is legal (see "Transition replay" below).
    - Links resolve and are symmetric (see "Link integrity" below).
    - Task-block content, when `02-tasks.md` exists (see "Task-block checks" below).
+   - Outline agreement, when `01-plan.md` has a `## Outline` table and `02-tasks.md` exists (see
+     "Outline checks" below).
    - Port task-block content, when `02-tasks.md` exists and `type` is `port` (see "Port task-block
      checks" below).
    - Port-spec table integrity, when `type` is `port` (see "Port-spec checks" below).
@@ -298,7 +304,7 @@ BLOCK or WARN without one. IDs are stable: renumbering them breaks anyone who ha
 | `SL053` | Stored relation is `blocked-by` - an input alias, so the field was hand-edited | 🟠 WARN |
 | `SL054` | Duplicate entry in `linked_specs` | 🟠 WARN |
 | `SL055` | Spec status `done` but `06-verify.md` is missing or records `result: fail` | 🟠 WARN |
-| `SL060` | Task block in `02-tasks.md` has no `Pattern refs` field | 🟠 WARN |
+| `SL060` | Task block in `02-tasks.md` has a `Files` entry marked `(new)` / `(new symbol)` and no `Pattern refs` field | 🟠 WARN |
 | `SL061` | Port-spec task's `Pattern refs` citation does not match the snapshot-member-range shape `<path>:<first>-<last>` | 🔴 BLOCK |
 | `SL062` | Citation matches the shape but its path does not start with `04-artifacts/source/` | 🔴 BLOCK |
 | `SL063` | Citation names a path absent from `04-artifacts/source/MANIFEST.md` | 🔴 BLOCK |
@@ -306,6 +312,8 @@ BLOCK or WARN without one. IDs are stable: renumbering them breaks anyone who ha
 | `SL065` | Port-spec task's `Acceptance` field carries no `Licensed deviations:` line | 🔴 BLOCK |
 | `SL066` | A `Licensed deviations:` list cites a deviation ID absent from the spec's `## Deviation table` | 🔴 BLOCK |
 | `SL067` | Task check-off marker is non-canonical: `Status` value is not `open`/`done`, or the heading carries a check-off prefix (`[x]`, `[ ]`, `✅`) | 🟠 WARN |
+| `SL068` | Task blocks disagree with the approved `## Outline` in `01-plan.md` and no `Revised-by` explains it: an outline row with no block, a block whose `Files` or `Covers` set differs from its row, or a block with no row | 🔴 BLOCK |
+| `SL069` | Task block in `02-tasks.md` has a `Covers` other than `none` and no witness test: no legacy `Test` value and no path-like token in `Acceptance` | 🔴 BLOCK |
 | `SL070` | Task carries `Revised-by: R<n>` but `01-plan.md` has no matching `## Revisions` entry `R<n>` | 🔴 BLOCK |
 | `SL071` | A `## Revisions` entry `R<n>` names an `Affected task` that does not carry `Revised-by: R<n>` (or does not exist) | 🔴 BLOCK |
 | `SL072` | Revision numbering is non-contiguous, duplicated, or a prior entry was rewritten (append-only violated) | 🔴 BLOCK |
@@ -319,9 +327,11 @@ BLOCK or WARN without one. IDs are stable: renumbering them breaks anyone who ha
 `SL061`-`SL066` are the **port task-block** band - the anti-drift contract every port task must
 carry (a snapshot-member-range `Pattern refs` citation and a licensed-deviation ID list in
 `Acceptance`), checked at validate time instead of only at `/sd:port` Phase 6 execution.
-`SL067` is the **check-off marker** rule and applies to every spec type. `SL068`-`SL069` remain
-**reserved** for further task-block content rules. Claim from this band rather than extending
-another one - `SL05x` is link integrity and has nothing to do with task content.
+`SL067` is the **check-off marker** rule and applies to every spec type. `SL068` is the **outline
+agreement** rule (`/sd:feature`, ADR 0022). `SL069` is the **witness test** rule (SW-107): the
+plan-time twin of `/sd:verify` `VF020`. It is the last ID in this band, so a further task-block
+content rule needs a new band - do not extend `SL05x`, which is link integrity and has nothing to do
+with task content.
 
 `SL070`-`SL079` are the **revision-log integrity** band (the `sd-replan-loop` `## Revisions` log in
 `01-plan.md`, cross-checked against `Revised-by` markers in `02-tasks.md`). It is a distinct band on
@@ -356,11 +366,20 @@ costs a future reader but leaves nothing untrue and breaks nothing - `SL090` is 
 today, and it is deliberately never a failure: a spec that genuinely deferred nothing must not be
 made to answer for an empty table.
 
-`SL060` is WARN by that same test: a task with no `Pattern refs` leaves the registry truthful and
-is fixed by re-planning the spec. It is deliberately **not** BLOCK - in the only corpus measured,
-every task authored after the field shipped already carried it (22 of 22), while the two specs
-without it predate the field entirely. Blocking would fail old specs for a rule they could not
-have followed, and would gain nothing on new ones.
+`SL060` is WARN by that same test: a task with a `(new)`/`(new symbol)` `Files` entry and no
+`Pattern refs` leaves the registry truthful and is fixed by re-planning the spec. It is
+deliberately **not** BLOCK - in the only corpus measured, every task authored after the field
+shipped already carried it (22 of 22), while the two specs without it predate the field entirely.
+Blocking would fail old specs for a rule they could not have followed, and would gain nothing on
+new ones. A task whose `Files` carries no such marker is never checked at all (ADR 0023): the
+field is conditional, not required, and an absent field there reads as `none`.
+
+`SL069` is **BLOCK**, unlike `SL060`, because it adds no new failure: `/sd:verify` `VF020` is BLOCK
+on the same condition and the same witness definition, so a task `SL069` flags would fail close-out
+anyway - this only moves the failure to plan time. A legacy-corpus reason would argue WARN, and none
+exists: a legacy block names its witness in a `Test` field (`VF020` reads it identically), and every
+spec under `examples/` that predates the lean format passes. Promoting it to WARN would let a
+validate run pass a spec that `/sd:verify` is certain to fail.
 
 `SL067` is WARN by the same test. The tolerant reader in `sd-atomic-task-format` "Check-off marker"
 still resolves every drifted marker to a definite checked/unchecked state, so resume behavior stays
@@ -393,9 +412,12 @@ correctly authored tasks, which is worse than not running the check at all.
 A field's value runs to the next field label, not to the next newline - `Acceptance` and
 `Pattern refs` are routinely multi-line with nested bullets.
 
-Report one `SL060` per offending task block, citing the task heading (e.g. `02-tasks.md` `T01`).
-A block that writes `Pattern refs: none` is **compliant** - the explicit `none` is the assertion
-the rule is asking for. Only an absent field is a finding.
+A block is a candidate for `SL060` only when its `Files` value has an entry whose trailing
+parenthetical annotation starts with `new` (case-insensitive: `(new)`, `(new symbol)`) - a task
+with no such entry is never checked. Report one `SL060` per offending candidate block, citing the
+task heading (e.g. `02-tasks.md` `T01`). A candidate block that writes `Pattern refs: none` is
+**compliant** - the explicit `none` is the assertion the rule is asking for. Only an absent field
+on a candidate block is a finding.
 
 Report one `SL067` per offending task block, citing the task heading and the offending line. A
 block is a finding when its `Status` value (read case-insensitively, per the grammar above) is
@@ -404,6 +426,40 @@ anything other than `open` or `done`, **or** its heading carries a check-off pre
 `Status` line and a plain heading is **compliant** (legacy, reads as unchecked). The check-off
 semantics themselves are defined in `sd-atomic-task-format` "Check-off marker"; do not restate them
 here.
+
+Report one `SL069` per offending task block, citing the task's `Acceptance` line (the heading when
+the block has none). A block is a finding when its `Covers` value, read with the grammar above,
+names at least one ID and is not `none`, **and** the block has no witness test. What a witness test
+is, and how a legacy `Test` field and `Acceptance` resolve against each other, is defined once in
+the "Witness test" section of `sd-atomic-task-format` - `/sd:verify` `VF020` reads the same section,
+so the two rules cannot disagree. Do not restate that definition here, and do not check that a named
+path exists: that is `VF021`, which needs the disk and runs at close-out. A block with no `Covers`
+line reads as `Covers: none` and is never checked.
+
+`SL068` is BLOCK: a task list that contradicts the outline Gate 2 approved, with no revision record
+for the change, is a registry that **lies** about what was approved - and the approved outline is
+the only plan-time snapshot the registry keeps, so this is the one silent edit validate can see. It
+never fails a legacy spec: a plan with no `## Outline` is never checked against one.
+
+### Outline checks
+
+Runs only when `01-plan.md` has a `## Outline` table **and** `02-tasks.md` exists. Parse the table
+per the "Outline row" section of the `sd-atomic-task-format` skill, and the task blocks with the
+same tolerant **Field label grammar** used for `SL060`. Compare `Files` and `Covers` as sets: split
+on commas, trim whitespace and backticks, drop a trailing parenthetical annotation (`(new)`,
+`(new symbol)`) from each `Files` entry, and ignore order and case. A block's `Files` entry
+legitimately carries a marker the approved outline row does not - dropping it before the
+comparison keeps a marked task from reading as a divergence.
+
+Report one `SL068` for each of these, citing the outline row or the task heading:
+
+- an outline row whose task ID has no block in `02-tasks.md`, unless an `### R<n>` entry in
+  `## Revisions` lists that ID under `Affected tasks`;
+- a block whose `Files` or `Covers` set differs from its outline row, unless the block carries
+  `Revised-by`;
+- a block whose task ID has no outline row, unless the block carries `Revised-by`.
+
+`SL070`-`SL073` then check that each `Revised-by` named here is backed by its entry.
 
 ### Port task-block checks
 
@@ -457,9 +513,9 @@ common case, an original plan never re-planned - produces no `SL07x` finding. Th
 check: the `## Revisions` log lives in `01-plan.md`, its markers in `02-tasks.md`, and the two must
 agree. Parse task blocks with the same tolerant **Field label grammar** used for `SL060`.
 
-The `## Revisions` log is written only by the Gate Re-plan of `/sd:feature` and `/sd:refactor` via the
-**sd-replan-loop** skill. Each entry is `### R<n> - <timestamp>` followed by `Trigger`, `Phase`,
-`Gate: re-plan`, `Affected tasks`, `Delta`, and `revised-from` lines. Checks:
+The `## Revisions` log is written only by the Gate Re-plan of `/sd:feature`, `/sd:refactor` and
+`/sd:port` via the **sd-replan-loop** skill. Each entry is `### R<n> - <timestamp>` followed by
+`Trigger`, `Phase`, `Gate: re-plan`, `Affected tasks`, `Delta`, and `revised-from` lines. Checks:
 
 - **`SL070` - dangling marker.** A task carrying `Revised-by: R<n>` with no `### R<n>` entry in
   `01-plan.md`. Cite the task's `Revised-by` line; name the absent entry in the finding.
@@ -539,6 +595,16 @@ Read `~/.claude/skills/sd/sd-severity-taxonomy/SKILL.md` and
 This command has no `skills:` frontmatter - only agents load skills that way, and `validate`
 invokes no subagent - so the rules are read at runtime instead. If either file is unreadable, say
 so and fall back to plain PASS / FAIL lines rather than inventing a format.
+
+What the user sees depends on who ran the command:
+
+- **Run on its own.** Print the report below in full, rule IDs included. `validate` writes no
+  artifact, so this report is the only record, and the `SL` rule ID is the only legal anchor for a
+  finding on the `.specs/` tree.
+- **Run as a step of a workflow** (`/sd:port` Phase 4). Print no report of its own: the reply text
+  belongs to the workflow and follows the "User-facing text" section of **sd-gate-brief**. The
+  workflow states the verdict, and each BLOCK or WARN finding in plain words (what is wrong and
+  in which file or table), with no rule ID.
 
 Structure: the taxonomy's mandated output, plus a per-spec summary table above it.
 

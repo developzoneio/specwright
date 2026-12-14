@@ -87,6 +87,9 @@ $RE_SUPPARTS  = 'allow[ \t]+(CL[0-9][0-9][0-9])(.*)$'
 $RE_OPTPAREN  = '\(([^()/]+/)+[^()]+\)'
 $RE_BULLET    = '^-[ \t]'
 $RE_BULLETTOK = '^-[ \t]+`([^`]+)`'
+# CL307 - a gate block naming the gate-brief skill, word-bounded so a longer
+# sd- name that merely starts with it never counts.
+$RE_GATE_BRIEF_REF = '(^|[^A-Za-z0-9_-])sd-gate-brief([^A-Za-z0-9_-]|$)'
 $RE_SUBHEAD   = '^#{1,6}[ \t]'
 $RE_PHASE     = '^Phase[ \t]+[0-9]+[ \t]+-[ \t]+(.*)$'
 $RE_GATE_NUM  = '^ ([0-9]+)([ \t].*)?$'
@@ -241,7 +244,7 @@ $dispatchIds = @(
     'CL001', 'CL002', 'CL003', 'CL004', 'CL005', 'CL006', 'CL007', 'CL008', 'CL009',
     'CL100', 'CL101', 'CL102', 'CL103', 'CL104',
     'CL200', 'CL201', 'CL202', 'CL203', 'CL204', 'CL205', 'CL206',
-    'CL300', 'CL301', 'CL302', 'CL303', 'CL304', 'CL305', 'CL306',
+    'CL300', 'CL301', 'CL302', 'CL303', 'CL304', 'CL305', 'CL306', 'CL307',
     'CL400', 'CL401', 'CL402',
     'CL601', 'CL602', 'CL603', 'CL604', 'CL605',
     'CL900', 'CL901', 'CL902'
@@ -361,6 +364,45 @@ if ($cl.PSObject.Properties.Name.Contains('editToolOnly') -and $null -ne $cl.edi
                 exit 2
             }
             [void]$editToolOnlyFiles.Add($ef)
+        }
+    }
+}
+
+# gateBriefs (CL307, SW-101): which gate blocks carry a gate brief, and which
+# of those offer `details`. Declared, like gates: a listed file that does not
+# exist, or a details label missing from briefs, is a broken contract (exit 2).
+# Keys are "file<US>label". The skill name is a constant, never read from the
+# manifest, so deleting gateBriefs fails every wired gate (the disk direction)
+# instead of turning the rule off - the SW-20 lesson CL6xx also applies.
+$gateBriefSkill = 'sd-gate-brief'
+$keySep = [string][char]31
+$gateBriefDecl = New-Object 'System.Collections.Generic.List[string]'
+$gateBriefSet = New-OrdinalSet
+$gateDetailsSet = New-OrdinalSet
+if ($cl.PSObject.Properties.Name.Contains('gateBriefs') -and $null -ne $cl.gateBriefs) {
+    foreach ($p in $cl.gateBriefs.PSObject.Properties) {
+        $bf = $p.Name
+        if (-not (Test-Path -LiteralPath (Join-Path $Root $bf) -PathType Leaf)) {
+            Write-Err "contract-lint: contractLint.gateBriefs names a file that does not exist: $bf"
+            exit 2
+        }
+    }
+    foreach ($p in $cl.gateBriefs.PSObject.Properties) {
+        if (-not $p.Value.PSObject.Properties.Name.Contains('briefs') -or $null -eq $p.Value.briefs) { continue }
+        foreach ($bl in @($p.Value.briefs)) {
+            $k = $p.Name + $keySep + [string]$bl
+            if ($gateBriefSet.Add($k)) { [void]$gateBriefDecl.Add($k) }
+        }
+    }
+    foreach ($p in $cl.gateBriefs.PSObject.Properties) {
+        if (-not $p.Value.PSObject.Properties.Name.Contains('details') -or $null -eq $p.Value.details) { continue }
+        foreach ($dl in @($p.Value.details)) {
+            $k = $p.Name + $keySep + [string]$dl
+            if (-not $gateBriefSet.Contains($k)) {
+                Write-Err "contract-lint: contractLint.gateBriefs.$($p.Name).details names gate '$dl' that is not in briefs"
+                exit 2
+            }
+            [void]$gateDetailsSet.Add($k)
         }
     }
 }
@@ -1309,6 +1351,73 @@ foreach ($g in $gates) {
     }
 }
 
+# CL307 - gate-brief wiring (SW-101). contractLint.gateBriefs declares which
+# gate blocks carry a brief (name sd-gate-brief on a non-fenced line) and which
+# of those offer `details`. Both are checked in both directions, the CL304
+# shape: declared and missing, or wired and undeclared. A gate declared to
+# offer details needs it in EVERY slash parenthetical of its block, so
+# /sd:feature's Gate 2 cannot drop it from one face while the other still has
+# it; a bullets-only option set needs a `details` bullet. A block with no option
+# set at all is CL301's finding, not this one's. A declared label with no gate
+# on disk lands on line 1 of the declared file.
+$cl307Seen = New-OrdinalSet
+foreach ($g in $gates) {
+    $lines = $fileLines[$g.File]
+    $fence = $fileFence[$g.File]
+    $key = $g.File + $keySep + $g.Label
+    [void]$cl307Seen.Add($key)
+    $named = $false
+    for ($i = $g.Line - 1; $i -lt $g.BlockEnd; $i++) {
+        if ($fence[$i]) { continue }
+        if ([regex]::IsMatch($lines[$i], $RE_SUPPRESS)) { continue }
+        if ([regex]::IsMatch($lines[$i], $RE_GATE_BRIEF_REF)) { $named = $true; break }
+    }
+    if ($gateBriefSet.Contains($key)) {
+        if (-not $named) {
+            Add-Finding 'CL307' $g.File $g.Line "gate '$($g.Label)' is declared in contractLint.gateBriefs but its block never names $gateBriefSkill"
+        }
+    } elseif ($named) {
+        Add-Finding 'CL307' $g.File $g.Line "gate '$($g.Label)' names $gateBriefSkill but is not declared in contractLint.gateBriefs"
+    }
+    $opts = Get-GateOptions $g.File $g.Line $g.BlockEnd
+    if ($gateDetailsSet.Contains($key)) {
+        if (-not $opts.HasSet) { continue }
+        $paren = $false
+        for ($i = $g.Line - 1; $i -lt $g.BlockEnd; $i++) {
+            if (-not [regex]::IsMatch($lines[$i], $RE_OPTPAREN)) { continue }
+            $paren = $true
+            $has = $false
+            foreach ($t in $opts.Tokens) {
+                if ($t.Line -eq ($i + 1) -and $t.Token -ceq 'details') { $has = $true; break }
+            }
+            if (-not $has) {
+                Add-Finding 'CL307' $g.File ($i + 1) "gate '$($g.Label)' is declared to offer details but this option set does not"
+            }
+        }
+        if (-not $paren) {
+            $has = $false
+            foreach ($t in $opts.Tokens) {
+                if ($t.Token -ceq 'details') { $has = $true; break }
+            }
+            if (-not $has) {
+                Add-Finding 'CL307' $g.File $g.Line "gate '$($g.Label)' is declared to offer details but its option set does not"
+            }
+        }
+    } else {
+        foreach ($t in $opts.Tokens) {
+            if ($t.Token -ceq 'details') {
+                Add-Finding 'CL307' $g.File $t.Line "gate '$($g.Label)' offers details but is not declared in contractLint.gateBriefs details"
+                break
+            }
+        }
+    }
+}
+foreach ($k in $gateBriefDecl) {
+    if ($cl307Seen.Contains($k)) { continue }
+    $parts = $k.Split([char]31)
+    Add-Finding 'CL307' $parts[0] 1 "manifest declares a gate brief for gate '$($parts[1])' but no such gate is on disk"
+}
+
 # CL400 / CL401 / CL402 - stack-agnostic prose + hardcoded absolute paths.
 # One line-scan pass over scanScope, deliberately narrow (word-bounded
 # vocabulary hits, positive-boundary path regex) to keep the false-positive
@@ -1421,12 +1530,24 @@ function Invoke-EscalationRules {
     $blank = [char[]]@([char]32, [char]9)
     $sectionTrim = [char[]]@([char]32, [char]9, [char]35)
 
-    # -- skill side: the ladder line and the trigger table.
-    Read-FileLines $escSkillRel
-    $lines = $fileLines[$escSkillRel]
-    $fence = $fileFence[$escSkillRel]
+    # -- skill side: the ladder line (SKILL.md only) and the trigger rows. Since
+    # SW-97 the rows live in one file per workflow beside SKILL.md, each under
+    # its own '## Trigger table'. SKILL.md is read too, so a skill kept in one
+    # file still lints. A row ID declared in two files is a finding.
     $skillLadder = ''
     $skillRows = New-Object 'System.Collections.Generic.List[object]'
+    $rowIds = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    $tableFiles = New-Object 'System.Collections.Generic.List[string]'
+    [void]$tableFiles.Add($escSkillRel)
+    $escDir = Join-Path $Root ('skills' + [System.IO.Path]::DirectorySeparatorChar + $escSkillName)
+    $siblings = @(Get-ChildItem -LiteralPath $escDir -Filter '*.md' -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -cne 'SKILL.md' } | ForEach-Object { $_.Name })
+    [Array]::Sort($siblings, [StringComparer]::Ordinal)
+    foreach ($n in $siblings) { [void]$tableFiles.Add('skills/' + $escSkillName + '/' + $n) }
+    foreach ($tfile in $tableFiles) {
+    Read-FileLines $tfile
+    $lines = $fileLines[$tfile]
+    $fence = $fileFence[$tfile]
     $sec = ''
     for ($i = 0; $i -lt $lines.Length; $i++) {
         if ($fence[$i]) { continue }
@@ -1435,7 +1556,7 @@ function Invoke-EscalationRules {
             $sec = $line.TrimStart($sectionTrim).TrimEnd($blank)
             continue
         }
-        if ($sec -ceq 'Ladder' -and $skillLadder.Length -eq 0) {
+        if ($tfile -ceq $escSkillRel -and $sec -ceq 'Ladder' -and $skillLadder.Length -eq 0) {
             $m = [regex]::Match($line, $RE_BACKTICKED)
             if ($m.Success) { $skillLadder = $m.Groups[1].Value }
             continue
@@ -1452,14 +1573,20 @@ function Invoke-EscalationRules {
         if ($cells[0] -ceq 'Rule ID') { continue }
         if ($cells[0].StartsWith('-', [StringComparison]::Ordinal)) { continue }
         if ($cells.Length -ne 7) {
-            Add-Finding 'CL602' $escSkillRel ($i + 1) "trigger-table row has $($cells.Length) cells, want 7 (Rule ID | Workflow | Where | Condition | Agent | From | To)"
+            Add-Finding 'CL602' $tfile ($i + 1) "trigger-table row has $($cells.Length) cells, want 7 (Rule ID | Workflow | Where | Condition | Agent | From | To)"
+            continue
+        }
+        if (-not $rowIds.Add($cells[0])) {
+            Add-Finding 'CL602' $tfile ($i + 1) "trigger-table row $($cells[0]) is declared more than once in skills/$escSkillName"
             continue
         }
         $scmd = $cells[1]
         if ($scmd.StartsWith('/sd:', [StringComparison]::Ordinal)) { $scmd = $scmd.Substring(4) }
         [void]$skillRows.Add([PSCustomObject]@{
             Id = $cells[0]; Command = $scmd; Agent = $cells[4]; From = $cells[5]; To = $cells[6]; Line = ($i + 1)
+            File = $tfile
         })
+    }
     }
 
     if ($escRows.Count -eq 0) {
@@ -1469,7 +1596,7 @@ function Invoke-EscalationRules {
         return
     }
     if ($skillRows.Count -eq 0) {
-        Add-Finding 'CL602' $escSkillRel 1 "no trigger table under '## Trigger table' - nothing to compare contractLint.escalationTriggers against"
+        Add-Finding 'CL602' $escSkillRel 1 "no trigger table under '## Trigger table' in skills/$escSkillName - nothing to compare contractLint.escalationTriggers against"
     }
     if ($escAliases.Count -eq 0) {
         Add-Finding 'CL603' $manifestRel 1 "contractLint.escalationPolicy.aliases is empty - no row tier can be checked"
@@ -1549,7 +1676,7 @@ function Invoke-EscalationRules {
     # -- skill rows the manifest does not carry.
     foreach ($s in $skillRows) {
         if ($seenIds.Contains($s.Id)) { continue }
-        Add-Finding 'CL602' $escSkillRel $s.Line "trigger-table row $($s.Id) is absent from contractLint.escalationTriggers"
+        Add-Finding 'CL602' $s.File $s.Line "trigger-table row $($s.Id) is absent from contractLint.escalationTriggers"
     }
 
     # -- every ESC- id cited outside the skill, outside fences. The skill's own

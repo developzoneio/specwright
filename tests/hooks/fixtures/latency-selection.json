@@ -27,7 +27,14 @@
   "stop-gate": [
     "silent-default-off",
     "block-bug-repro-skipped",
-    "block-port-multiple-gates"
+    "block-port-multiple-gates",
+    "block-feat-g3-no-reply",
+    "block-bug-g3-dig-only",
+    "block-ref-replan-revise-details",
+    "block-ref-g5-tests-ahead-no-checkoff",
+    "block-perf-g8-address",
+    "block-port-g6-rerun-only",
+    "block-port-g5-three-batches-one-approval"
   ],
   "handoff-integrity": [
     "silent-default-off",

@@ -1,7 +1,7 @@
 # specwright
 
 > **Claude Code cannot touch your code until a spec is approved.**
-> 14 slash commands, 6 specialized subagents, 7 guard-rail hooks, 10 templates, 11 reusable skills - all under the `sd:` namespace, stack-agnostic, cross-platform, and ready to drop into any project.
+> 14 slash commands, 6 specialized subagents, 7 guard-rail hooks, 10 templates, 12 reusable skills - all under the `sd:` namespace, stack-agnostic, cross-platform, and ready to drop into any project.
 
 [![Release](https://img.shields.io/github/v/release/developzoneio/specwright)](https://github.com/developzoneio/specwright/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -124,7 +124,7 @@ stopping at Gate 1 for your sign-off. No project handy? The bundled
 | **6 specialized subagents** | architect, explorer, debugger, implementer, reviewer, docs-writer |
 | **7 cross-platform hooks** | `session-context`, `prompt-router`, `spec-gate`, `handoff-integrity`, `subagent-retro`, `precompact-state`, `stop-gate` (PowerShell + bash) |
 | **10 templates** | 4 setup templates + 6 spec templates (feature / bug / refactor / perf / rca / port) |
-| **11 reusable skills** | Shared rule packs loaded from agent frontmatter or read at runtime by commands, never copy-pasted |
+| **12 reusable skills** | Shared rule packs loaded from agent frontmatter or read at runtime by commands, never copy-pasted |
 | **Cross-platform installer** | Content-hash dedup, timestamped backups, dry-run mode |
 | **MCP-friendly** | Atlassian, Context7, sequential-thinking, GitNexus, your database MCP, Playwright, Tavily |
 | **Stack-agnostic** | .NET, Node, Python, Go, Rust - anything with a `CLAUDE.md` |
@@ -134,7 +134,7 @@ stopping at Gate 1 for your sign-off. No project handy? The bundled
 
 | Command | Type | Hard gates | Purpose |
 |---|---|---|---|
-| `/sd:feature <ID-or-slug>` | Workflow | 3 | Spec-driven feature: spec -> impact -> plan (complexity triage) -> execute -> batch review -> close |
+| `/sd:feature <ID-or-slug>` | Workflow | 3 | Spec-driven feature: spec -> impact -> outline (complexity triage; S specs take a one-approval S lane) -> expand -> execute -> batch review -> close |
 | `/sd:bug <ID-or-slug>` | Workflow | 5 | Root-cause-first fix: capture -> reproduce -> investigate -> failing test -> minimal fix -> regression |
 | `/sd:rca <slug>` | Workflow | 3 | Incident analysis. **Output is the spec - no code change.** |
 | `/sd:refactor <slug>` | Workflow | 6 | Coverage-gated restructure: requires >=80% coverage before touching code |
@@ -160,13 +160,13 @@ Commands do not do the work themselves - they orchestrate 6 subagents, each with
 | `sd-spec-architect` | sonnet | Creates and refines specs, plans, and atomic tasks. Constitution-aware. |
 | `sd-code-explorer` | haiku | Read-only navigation. Every finding cites `file:line`. |
 | `sd-debugger` | sonnet | Hypothesis-tree investigation. Distinguishes proximate from root cause. |
-| `sd-implementer` | haiku | Executes ONE atomic task. Scope-disciplined, no opportunism. |
+| `sd-implementer` | haiku | Executes ONE atomic task (or a group of same-file tasks in `/sd:feature`). Scope-disciplined, no opportunism. |
 | `sd-reviewer` | sonnet | Severity-tagged review: BLOCK / WARN / SUGGEST / PASS. **No write tools.** |
 | `sd-docs-writer` | sonnet | Authors one MADR-style ADR from a spec's decisions. Writes only the ADR file. |
 
 Models use **portable aliases** (`sonnet`, `haiku`) so they auto-update - never a pinned model ID.
 
-Cross-cutting rules live in **11 skills**: markdown rule packs that agents load via a `skills:` list in their frontmatter, rather than copy-pasting the same rule into every agent body that needs it. Commands cannot load skills that way, so they read a `SKILL.md` at runtime instead - every workflow's Phase 0 applies `sd-bootstrap-guard`.
+Cross-cutting rules live in **12 skills**: markdown rule packs that agents load via a `skills:` list in their frontmatter, rather than copy-pasting the same rule into every agent body that needs it. Commands cannot load skills that way, so they read a `SKILL.md` at runtime instead - every workflow's Phase 0 applies `sd-bootstrap-guard`.
 
 Full tool allowlists, the command -> agent routing map, and the skill catalogue:
 [`docs/architecture.md`](docs/architecture.md).
@@ -189,7 +189,7 @@ subagent invocation. `/sd:setup` scaffolds this:
     FEAT-INV-2501/              # One folder per spec
       00-spec.md                # Why / What / Success criteria / Constitution check
       01-plan.md                # Implementation plan
-      02-tasks.md               # Atomic tasks with Files / Layer / Acceptance
+      02-tasks.md               # Atomic tasks with Files / Acceptance / Covers / Depends on
       03-decisions.md           # Impact analysis from sd-code-explorer
       04-artifacts/             # Evidence: logs, queries, traces, ticket snapshots
       05-retro.md               # Post-execution retro
@@ -281,7 +281,7 @@ What each suite needs and covers, and why, is in
 ## Roadmap
 
 Shipped work is in [`CHANGELOG.md`](CHANGELOG.md); the latest release is
-[v1.7.0](https://github.com/developzoneio/specwright/releases). Next up, per [`ROADMAP.md`](ROADMAP.md):
+[v1.8.0](https://github.com/developzoneio/specwright/releases). Next up, per [`ROADMAP.md`](ROADMAP.md):
 Codex support (porting the workflows to OpenAI Codex), GitHub Issue auto-fetch (`gh issue view`) to
 match the existing JIRA snapshot path, plus - exploratory - local-only, opt-in usage analytics. Have a workflow you wish existed?
 [Open an issue](https://github.com/developzoneio/specwright/issues/new) - the roadmap follows what people actually hit.

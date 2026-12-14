@@ -92,7 +92,6 @@
 
   "historicalExclusions": [
     "docs/history/",
-    "docs/superpowers/",
     "CHANGELOG.md",
     "_bmad/",
     "_bmad-output/",
@@ -368,6 +367,7 @@
       { "id": "CL304", "severity": "BLOCK", "wave": 1, "summary": "conditional gate on disk undeclared, or declared and absent" },
       { "id": "CL305", "severity": "BLOCK", "wave": 1, "summary": "HARD gate listing an override token as a selectable option" },
       { "id": "CL306", "severity": "BLOCK", "wave": 3, "summary": "HARD gate prose describes an escape hatch with no contract-lint: allow suppression" },
+      { "id": "CL307", "severity": "BLOCK", "wave": 1, "summary": "gate-brief wiring disagrees with contractLint.gateBriefs: a declared gate block not naming sd-gate-brief or an option set lacking details, or a block wiring either undeclared" },
 
       { "id": "CL400", "severity": "BLOCK", "wave": 3, "summary": "hardcoded stack command token outside a <<placeholder>>, fenced example or suppression comment" },
       { "id": "CL401", "severity": "WARN",  "wave": 3, "summary": "hardcoded language/framework name in the same contexts (stays WARN permanently - often legitimate in prose)" },
@@ -390,7 +390,7 @@
       "commands/rca.md":      { "quantity": "gatesRca",      "hard": 3, "conditional": [] },
       "commands/refactor.md": { "quantity": "gatesRefactor", "hard": 6, "conditional": ["Re-plan"] },
       "commands/perf.md":     { "quantity": "gatesPerf",     "hard": 8, "conditional": [] },
-      "commands/port.md":     { "quantity": "gatesPort",     "hard": 6, "conditional": [] },
+      "commands/port.md":     { "quantity": "gatesPort",     "hard": 6, "conditional": ["Re-plan"] },
       "commands/setup.md":    { "quantity": "gatesSetup",    "hard": 2, "conditional": [] },
       "commands/release.md":  { "quantity": "gatesRelease",  "hard": 1, "conditional": [] },
       "commands/adr.md":      { "quantity": "gatesAdr",      "hard": 1, "conditional": [] },
@@ -401,9 +401,41 @@
     "$gatesComment": [
       "quantity is the Check 7 name this gate count is published under. null means the gate",
       "block is real but nothing in the docs cites a number for it - the Re-plan protocol is",
-      "defined once in the skill and reached from commands/feature.md and commands/refactor.md,",
-      "so its count belongs to those workflows, not to the skill. Check 7's seeding loop skips",
-      "null quantities; CL302 and CL304 do not care either way."
+      "defined once in the skill and reached from commands/feature.md, commands/refactor.md and",
+      "commands/port.md, so its count belongs to those workflows, not to the skill. Check 7's",
+      "seeding loop skips null quantities; CL302 and CL304 do not care either way."
+    ],
+
+    "gateBriefs": {
+      "commands/feature.md":  { "briefs": ["1", "2", "3", "Re-plan"], "details": ["1", "2", "3", "Re-plan"] },
+      "commands/bug.md":      { "briefs": ["1", "2", "3a", "3", "4", "5"], "details": ["1", "2", "3a", "3", "4", "5"] },
+      "commands/rca.md":      { "briefs": ["1", "2", "3"], "details": ["1", "2", "3"] },
+      "commands/port.md": {
+        "briefs": ["1", "2", "3", "4", "5", "6", "Re-plan"],
+        "details": ["1", "2", "3", "4", "5", "6", "Re-plan"]
+      },
+      "commands/perf.md": {
+        "briefs": ["1", "2", "3", "4", "5", "6", "7", "8"],
+        "details": ["1", "2", "3", "4", "5", "6", "7", "8"]
+      },
+      "commands/refactor.md": {
+        "briefs": ["1", "2", "3", "4", "5", "6", "Re-plan"],
+        "details": ["1", "2", "3", "4", "5", "6", "Re-plan"]
+      },
+      "skills/sd-replan-loop/SKILL.md": { "briefs": ["Re-plan"], "details": ["Re-plan"] }
+    },
+
+    "$gateBriefsComment": [
+      "CL307's contract (SW-101): which gate blocks carry a gate brief (name sd-gate-brief) and",
+      "which of those offer the details option. Declared, not derived, like gates: deriving it",
+      "from the blocks would compare disk against itself. Labels are the gate index's: 1, 3a,",
+      "Re-plan; 3 and 3a are distinct labels (commands/bug.md, ADR 0024). Re-plan offers",
+      "details wherever it is wired, the protocol's own block in sd-replan-loop included",
+      "(ADR 0025). Both directions are",
+      "checked, so deleting this key fails every wired gate instead of turning the rule off. A",
+      "gate declared to offer details needs it in every option set of its block - Gate 2's two",
+      "faces each have one. A listed file that does not exist, or a details label missing from",
+      "briefs, exits 2, like gates."
     ],
 
     "specArtifacts": [
@@ -494,8 +526,8 @@
       "two drift. CL602 compares them both ways (id set, and command/agent/from/to per id), CL603",
       "and CL604 check the tiers, and CL601 checks each row's command names its id - a row is",
       "live only when its command references it. 'phase' is the phase the escalated invocation",
-      "runs in, so ESC-FEAT-03b (reached at Gate 2, re-running Phase 3) reads 3; its leading",
-      "digits must equal the id's. Declared, not derived: the skill's table is prose a model",
+      "runs in, so ESC-FEAT-03b (decided at Gate 2, escalating the Phase 3b expansion) reads 3;",
+      "its leading digits must equal the id's. Declared, not derived: the skill's table is prose a model",
       "reads, and deriving this from it would compare the table against itself.",
       "The band is switched on by the skill existing on disk, never by these keys: removing",
       "them fails CL602 instead of silently disabling the checks."

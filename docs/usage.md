@@ -52,14 +52,15 @@ Spec-driven feature workflow.
 | 0 - Bootstrap | main thread | - |
 | 1 - Spec | `sd-spec-architect` | ⛔ Gate 1 (spec approval) |
 | 2 - Impact | `sd-code-explorer` | - |
-| 3 - Plan + tasks | `sd-spec-architect` | ⛔ Gate 2 (plan approval; complexity triage) |
+| 3a - Outline | `sd-spec-architect` | ⛔ Gate 2 (outline approval; complexity triage) |
+| 3b - Expand | `sd-spec-architect` | none (a divergence from the outline goes through Gate Re-plan) |
 | 4 - Execute | `sd-implementer` per task + main thread self-check | - |
 | 5 - Integration + batch review | main thread + `sd-reviewer` (holistic, once) | ⛔ Gate 3 (integration + review) |
 | 6 - Close-out | main thread | - |
 
 **Spec ID**: `FEAT-<arg>`. State machine on re-invocation: detected state -> resume at next phase.
 
-Phase 2 records the codebase's precedents and conventions (nearest similar implementations, naming patterns, existing utilities) alongside the impact map. Phase 3 tasks then carry `Pattern refs` - `file:line` citations of precedent code the implementer must read before writing, so new code mirrors the existing structure.
+Phase 2 records the codebase's precedents and conventions (nearest similar implementations, naming patterns, existing utilities) alongside the impact map. Phase 3 tasks that create a new file or introduce a new public symbol then carry `Pattern refs` - `file:line` citations of precedent code the implementer must read before writing, so new code mirrors the existing structure. An edit-only task carries no `Pattern refs` field at all.
 
 The architect writes a spec-level `complexity` estimate (`S` | `M` | `L`) at Phase 1. Gate 2 then measures the actual plan: under the decompose thresholds (> 8 tasks, > 2 production layers excluding Tests/Config, > 8 impacted files, or an unresolved Open question) it is the normal plan approval with **zero added friction**; over them it becomes a HARD **Gate Complexity** that refuses one oversized plan and forces a split into medium child specs (`FEAT-<arg>-<slug>`, linked to the parent umbrella). A create-time `L` estimate also escalates the impact and planning models, per the `sd-model-escalation` skill (tunable or disabled via `models.escalation` in project-config). Still 3 hard gates - complexity triage is a second face of Gate 2, not a fourth gate.
 
@@ -376,9 +377,9 @@ elsewhere in the codebase), pass the donor path or symbol directly as `--from`; 
   hardcoded in the hook scripts) - a `PORT-` spec is invisible to in-progress-spec detection,
   context injection, and lesson scoping. Workaround: set `hooks.specGate.mode: "warn"` for the
   duration of the port, or track the work under an accompanying FEAT spec.
-- `hooks.specGate.verifyGate` is FEAT-scoped, so a port's `done` close-out is not verify-gated by
-  the hook - `/sd:port` Phase 9 still runs `/sd:verify` itself and requires `result: pass` before
-  closing out.
+- `hooks.specGate.verifyGate` covers feature rows only (`spec.prefixes.feature`), so a port's `done`
+  close-out is not verify-gated by the hook - `/sd:port` Phase 9 still runs `/sd:verify` itself and
+  requires `result: pass` before closing out.
 
 ---
 
@@ -423,8 +424,9 @@ Now `/sd:spec show BUG-1310` reveals the parent RCA.
 
 Every spec type now carries a `## Spawned specs` table - `Reserved ID | Type | Title | Owner` -
 the same one the RCA has always had. Close-out in `/sd:feature`, `/sd:bug`, `/sd:refactor` and
-`/sd:perf` prompts for it whenever the retro names something deferred. It is a prompt, not a gate:
-an empty table is a legitimate answer.
+`/sd:perf` prompts for it whenever the retro names something deferred; `/sd:feature` asks once for
+all of them (`N follow-ups were deferred - reserve spec IDs? (yes / no)`) and asks nothing when
+none were deferred. It is a prompt, not a gate: an empty table is a legitimate answer.
 
 A reserved ID is a **placeholder, not a registry entry**. It does not go in `.specs/index.md` and
 it does not go in `linked_specs` until the child spec actually exists:

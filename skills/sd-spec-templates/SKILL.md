@@ -86,12 +86,14 @@ Rubric for the estimate:
 | `M` | Up to 2 layers, ≈5-8 tasks, one boundary crossing. The regime the engine plans well. |
 | `L` | Spans > 2 production layers/subsystems, likely > 8 tasks, or carries unresolved Open questions at plan time. Candidate for decomposition. |
 
-**Decompose thresholds (measured at Gate 2).** A plan is over-threshold when **any** of these hold:
+**Decompose thresholds (measured at Gate 2, from the outline).** A plan is over-threshold when
+**any** of these hold:
 
 - estimated/authored tasks **> 8**
-- spans **> 2** production layers/subsystems — count the distinct `Layer` values across tasks, but
-  **exclude `Tests` and `Config`**: they cross-cut nearly every change, so counting them would make
-  an ordinary 2-layer feature (e.g. `Application` + `Domain` + `Tests`) read as 3 and over-fire
+- spans **> 2** production layers/subsystems — count the distinct layers the task `Files` span
+  (see "Measure the outline, not the task blocks" below), but **exclude `Tests` and `Config`**:
+  they cross-cut nearly every change, so counting them would make an ordinary 2-layer feature
+  (e.g. `Application` + `Domain` + `Tests`) read as 3 and over-fire
 - impact surface **> 8** files (from `03-decisions.md`)
 - **any** unresolved Open question remains at plan time
 
@@ -102,6 +104,18 @@ the genuinely large trip the gate. The Tests/Config exclusion is set from the sa
 3-4-task mediums touch `Application` + `Domain` + `Tests`, so a naive layer count would have tripped
 the gate on exactly the specs that must pass with zero friction.
 
+**Measure the outline, not the task blocks.** Since ADR 0022, `/sd:feature` measures these
+thresholds on the Phase 3a task outline (`## Outline` in `01-plan.md`, per **sd-atomic-task-format**
+"Outline row"), before any task block exists, so a decompose costs no task blocks. Tasks are the
+outline rows. Layers are derived from each row's `Files`: map each production path to the layer it
+falls under in `paths.layers` of project-config, or, when that list is `[]` or names no match, to
+the constitution's declared layer the path belongs to; then count the distinct layers, still
+excluding `Tests` and `Config`. A path that maps to none of the constitution's declared layers is
+an Open question, same as any other. Since ADR 0023 removed the task block's `Layer` field, Phase
+3b derives it the same way instead of copying a value - there is nothing to copy. A legacy plan
+with no outline is measured on its task blocks: read each block's legacy `Layer` field if present,
+else derive from `Files` the same way.
+
 **Count tasks with the tolerant grammar, never a naive regex.** When measuring the task count, use
 the **Field label / heading grammar** the way `sd-atomic-task-format` describes — live specs write
 task headings as `### T01`, `### ✅ T01`, and other drifted forms. A counter that matches only
@@ -111,6 +125,34 @@ heading is an H3 (or deeper) whose text contains a `T<digits>` token.
 **A create-time estimate of `L` also escalates models** — `/sd:feature` applies the
 **sd-model-escalation** rules that read it. That is a main-thread action; the architect only writes
 the estimate.
+
+### S-lane thresholds (feature only)
+
+A spec estimated `S` takes the S lane of `/sd:feature` (ADR 0030): no Phase 2 impact map, one
+combined approval of spec and outline. The "estimate" rubric above does not measure anything, so
+the lane has its own thresholds, measured on the S outline the same way the decompose thresholds
+are measured on the M/L outline. The outline **falls back** to the full path when **any** hold:
+
+| Limit | Falls back when | Measured from |
+|---|---|---|
+| tasks | **> 4** | the outline rows, counted with the tolerant grammar |
+| production layers | **> 1**, excluding `Tests` and `Config` | the rows' `Files`, derived as in "Measure the outline" above |
+| surface | **> 4** production files, excluding `Tests` and `Config` | the distinct production paths in the rows' `Files`, plus the dependents the architect's own discovery found (see below) |
+| open questions | **any** unresolved | the spec, plus the cases below |
+
+**Surface replaces the impact-surface input.** The decompose threshold's "impact surface" reads the
+Phase 2 map in `03-decisions.md`, which the S lane never writes. The architect measures its own
+bounded discovery instead (`agents/spec-architect.md`, "S-lane outline"): the production files that
+reference a symbol the outline changes, found in at most 2 Glob/Grep rounds, are the dependents.
+
+**Two cases are open questions, not a measured number.** A production path that maps to none of
+the constitution's declared layers (as above), and a changed existing symbol whose callers 2 rounds
+could not enumerate. Both mean the blast radius is unknown, which is what Phase 2 is for.
+
+A fallen-back spec is measured again on the full path against the decompose thresholds at Gate 2,
+so a breach here never skips a later check. The values above are proposals with no corpus behind
+them; this section is their only home. `commands/feature.md` and `sd-spec-architect` name it and
+never restate a number.
 
 ---
 

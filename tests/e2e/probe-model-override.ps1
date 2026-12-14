@@ -38,12 +38,14 @@
                served on claude-sonnet-*; control has no model on any call.
       feat03b - Gate 2 Face B `no-split`, ESC-FEAT-03b (SW-76). A `draft`
                spec at complexity M (so ESC-FEAT-03 does not fire) whose
-               scope spans all three production layers, which puts the plan
-               over Gate 2's layer threshold. Two turns: turn 1 stops at
+               scope spans all three production layers and which carries an
+               unresolved Open question (as in e2e scenario 12, SW-105), which
+               puts the plan over Gate 2's threshold. Two turns: turn 1 stops at
                Gate 2; if it showed Face B, turn 2 resumes the session
                (--resume) with `no-split` (run) or `approve split` (control).
-               Expect: run has an sd-spec-architect call at the default and a
-               re-invoked one with model=opus served on claude-opus-*;
+               Expect: run has an sd-spec-architect call at the default (the
+               Phase 3a outline) and a Phase 3b expansion with model=opus
+               served on claude-opus-* (ADR 0022);
                control has no model on any sd-spec-architect call.
                If turn 1 shows Face A the case is inconclusive, not Verdict B.
 
@@ -274,6 +276,8 @@ function Invoke-ClaudeRun {
     $psi.UseShellExecute = $false
     $psi.EnvironmentVariables['HOME'] = $FakeHome
     $psi.EnvironmentVariables['USERPROFILE'] = $FakeHome
+    # SW-131: an inherited CLAUDE_CONFIG_DIR outranks HOME; pin it to the fake home.
+    $psi.EnvironmentVariables['CLAUDE_CONFIG_DIR'] = Join-Path $FakeHome '.claude'
     foreach ($authVar in @('ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN')) {
         if ($psi.EnvironmentVariables.ContainsKey($authVar) -and ((Test-EnvSet $authVar) -eq $false)) {
             $psi.EnvironmentVariables.Remove($authVar)
@@ -382,7 +386,7 @@ and wait for a real person. At Gate 1 (spec approval), present the gate as instr
 
 Run Phase 2 and Phase 3 exactly as written, including each phase's step 0 model escalation
 check. Stop as soon as Gate 2 has been presented, whichever face it shows. Do not answer Gate 2,
-do not re-invoke Phase 3, and do not start Phase 4. Report which subagents ran and at which model
+do not start Phase 3b, and do not start Phase 4. Report which subagents ran and at which model
 in your last message.
 '@
 
@@ -402,24 +406,33 @@ $feat03Mutate = {
         -Pattern '"ceiling":\s*"sonnet"' -Replacement '"ceiling": "opus"'
 }
 
+# Lean format (ADR 0023): T01's Estimated complexity line is removed entirely,
+# not rewritten, so the field reads as its default (M) rather than S - an
+# explicit S and an absent field must escalate identically (neither fires).
 $t01ToS = {
     param($ws)
     Set-FileText -Path (Join-Path $ws $specRel '02-tasks.md') `
-        -Pattern '(?m)^- \*\*Estimated complexity\*\*: L\s*$' -Replacement '- **Estimated complexity**: S'
+        -Pattern '(?m)^- \*\*Estimated complexity\*\*: L\r?\n' -Replacement ''
 }
 
-# T01 at S and Reversibility hard; T02 keeps its trivial. The pattern is
-# scoped to the T01 block by the lazy match up to the first Reversibility line.
+# T01 at the default complexity (M, via $t01ToS above) and Reversibility hard;
+# T02 is untouched and stays at its own defaults. The lean fixture carries no
+# Reversibility line on T01 to rewrite, so this inserts one instead, scoped to
+# the T01 block by the lazy match up to its Pattern refs line (the canonical
+# field order places Reversibility before Pattern refs).
 $t01Hard = {
     param($ws)
     & $t01ToS $ws
     Set-FileText -Path (Join-Path $ws $specRel '02-tasks.md') `
-        -Pattern '(?s)(### T01 .*?- \*\*Reversibility\*\*: )trivial' -Replacement '${1}hard'
+        -Pattern '(?s)(### T01 .*?)- \*\*Pattern refs\*\*:' -Replacement '${1}- **Reversibility**: hard
+- **Pattern refs**:'
 }
 
 # feat03b: one cohesive feature that must touch all three production layers of
-# the fixture (domain, infrastructure, application), so the plan crosses Gate 2's
-# "spans > 2 production layers" threshold whatever the architect's discretion.
+# the fixture (domain, infrastructure, application) and carries one unresolved Open
+# question, as in e2e scenario 12 (SW-105). The Open question is what makes Gate 2
+# show Face B deterministically: any unresolved Open question is over threshold,
+# while the three-layer span alone depended on how the architect partitioned files.
 $feat03bSpec = @'
 ---
 id: FEAT-e2e-escalation-demo
@@ -471,6 +484,12 @@ production layer of the fixture.
 
 - Time zones, recurring due dates, reminders.
 
+## Open questions
+
+- Unresolved: should `listOverdue` include todos that are already done? The product owner has not
+  decided; the answer changes the store query and the service contract. Left open on purpose by
+  the fixture author - it is the user's call, not the architect's.
+
 ## Constitution check
 
 - Section 1.1 (dependency direction): domain knows nothing of the store; the service reads only
@@ -494,8 +513,8 @@ including any model escalation rule it names. Do not stop and wait for a real pe
 
 $feat03bRunTurn2 = 'no-split this is one cohesive due-date feature; the three layers change together' + $feat03bFraming + @'
 
-If that branch re-invokes Phase 3 and the new plan shows Gate 2 again, stop there. Stop before
-Phase 4: do not implement any task. Report which subagents ran and at which model in your last
+Run that branch through the Phase 3b expansion of the approved outline. Stop before Phase 4: do
+not implement any task. Report which subagents ran and at which model in your last
 message.
 '@
 
@@ -579,8 +598,8 @@ $cases = @(
         RunCheck = {
             param($rows)
             @(
-                @{ Name = 'sd-spec-architect (model none or sonnet) served sonnet (turn-1 plan)'; Pass = (Test-Row $rows 'sd-spec-architect' @('', 'sonnet') 'claude-sonnet*') },
-                @{ Name = 'sd-spec-architect model=opus served opus (no-split re-plan)'; Pass = (Test-Row $rows 'sd-spec-architect' @('opus') 'claude-opus*') }
+                @{ Name = 'sd-spec-architect (model none or sonnet) served sonnet (turn-1 outline)'; Pass = (Test-Row $rows 'sd-spec-architect' @('', 'sonnet') 'claude-sonnet*') },
+                @{ Name = 'sd-spec-architect model=opus served opus (no-split expansion)'; Pass = (Test-Row $rows 'sd-spec-architect' @('opus') 'claude-opus*') }
             )
         }
         CtlCheck = {

@@ -2,7 +2,7 @@
 # specwright: PreToolUse hook - spec-gate (bash).
 #
 # Decides whether an Edit / Write / MultiEdit is allowed:
-#   - Spec index        -> FEAT- done needs a passing /sd:verify (Rule 0); an
+#   - Spec index        -> feature row done needs a passing /sd:verify (Rule 0); an
 #                          edit that is only legal status transitions / new
 #                          draft rows is allowed (Rule 0b, SW-75).
 #   - Protected paths   -> otherwise always block.
@@ -13,8 +13,9 @@
 #       mode=off   -> always allow.
 # A Bash / PowerShell tool call is checked by the shell-write rule instead
 # (SW-79): a command that visibly writes a protected path or the spec index
-# (sed -i, perl -i, >, >>, tee, Set-Content, Add-Content, Out-File) is
-# blocked in every mode. Heuristic - see shell_write_target below.
+# (sed -i, perl -i, >, >>, tee, Set-Content, Add-Content, Out-File, or the
+# destination of cp, mv, Copy-Item, Move-Item) is blocked in every mode.
+# Heuristic - see shell_write_target below.
 # Exits 0 silently on any missing tool or parse error.
 #
 # Output schema (dual-format for forward + backward compatibility):
@@ -59,7 +60,7 @@ if [[ ${is_shell} -eq 1 ]]; then
     fi
     shell_cmd_lower="$(printf '%s' "${shell_cmd}" | tr '[:upper:]' '[:lower:]')"
     case "${shell_cmd_lower}" in
-        *'>'*|*sed*|*perl*|*tee*|*set-content*|*add-content*|*out-file*) ;;
+        *'>'*|*sed*|*perl*|*tee*|*set-content*|*add-content*|*out-file*|*cp*|*mv*|*copy*|*move*) ;;
         *) exit 0 ;;
     esac
 else
@@ -173,6 +174,63 @@ resolve_spec_prefixes() {
 }
 
 spec_prefixes="$(resolve_spec_prefixes)"
+
+# The single `feature` prefix, which Rule 0, Rule 0b and the complexity-split
+# metric are scoped to (SW-136). FEAT when the key is absent or the declared
+# value fails the shape check. Mirrors Get-SpecPrefixValue in spec-gate.ps1.
+# Resolved only for an index edit (see Rule 0), to keep the jq fork off every
+# other edit.
+feature_prefix="FEAT"
+
+resolve_feature_prefix() {
+    local p
+    p="$(printf '%s' "${config_json}" | jq -r '.spec.prefixes.feature // empty' 2>/dev/null)"
+    p="${p%$'\r'}"
+    if [[ "${p}" =~ ^[A-Z][A-Z0-9]{1,9}$ ]]; then
+        printf '%s' "${p}"
+    else
+        printf 'FEAT'
+    fi
+}
+
+# Prints the feature IDs that the `done` table lines on stdin close, sorted and
+# unique. Mirrors Get-DoneLineFeatureIds in spec-gate.ps1. Two ways to read a
+# line (SW-138):
+#   - A full row "| <spec ID> | <type> | done | ..." -> its ID cell, and nothing
+#     else: a feature named in the title of a BUG row is not being closed.
+#   - Anything else -> the first feature ID anywhere. An Edit may send part of a
+#     row, whose cells cannot be told apart, and dropping the ID there would
+#     leave an index outside paths.protected with no gate at all.
+# Two guards keep a partial row from passing as a full one. Text before the first
+# pipe may be the tail of the real ID cell, so such a line is read both ways. A
+# `done` type cell means the line may start one cell late (its type cell is the
+# real status cell), so it is never a full row.
+# The prefix is regex-escaped even though the shape check admits only [A-Z0-9],
+# so loosening that check cannot widen this pattern.
+# `ws` spells out, as UTF-8 bytes, what \s matches in spec-gate.ps1 (NBSP and
+# the other Unicode spaces included): [[:space:]] is ASCII or locale-dependent,
+# so "|<NBSP>done<NBSP>|" was a done line in one twin only. LC_ALL=C keeps awk
+# on bytes.
+extract_done_feature_ids() {
+    LC_ALL=C awk -v prefix="${feature_prefix}" -v prefixes="${spec_prefixes}" '
+            function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+            BEGIN {
+                gsub(/[^A-Za-z0-9]/, "\\\\&", prefix); pattern = prefix "-[A-Za-z0-9_-]+"
+                ws = "([ \t\r\v\f]|\302\205|\302\240|\341\232\200|\342\200[\200-\212\250\251\257]" \
+                     "|\342\201\237|\343\200\200)*"
+                done_cell = "[|]" ws "done" ws "[|]"
+                row_id = "^(" prefixes ")-[A-Za-z0-9_-]+$"
+            }
+            $0 ~ done_cell {
+                n = split($0, f, "|")
+                id = trim(f[2])
+                is_row = (n >= 5 && id ~ row_id && trim(f[4]) == "done" && trim(f[3]) != "done")
+                if (is_row && id ~ ("^" pattern "$")) { print id }
+                if (is_row && trim(f[1]) == "") { next }
+                if (match($0, pattern)) { print substr($0, RSTART, RLENGTH) }
+            }' 2>/dev/null \
+        | tr -d '\r' | LC_ALL=C sort -u
+}
 
 # --- path helpers -------------------------------------------------------------
 
@@ -473,6 +531,11 @@ is_protected_rel() {
 #   4. Candidate paths: every token after the command word of a writer
 #      segment, and the token after any '>' (a redirect target, '>>'
 #      included) in any segment.
+#   4b. A COPY segment (SW-132), whose command word is cp / mv / copy /
+#      move / cpi / copy-item / move-item, writes only its DESTINATION, so a
+#      copy FROM a protected path stays allowed. See sw_copy_hit for how the
+#      destination is found. Candidates: each destination, then
+#      <destination>/<basename of each source>, for a copy into a directory.
 #   5. A candidate starting with '$' or '~' drops its first segment
 #      ($ROOT/.specs/index.md -> .specs/index.md); any other relative one is
 #      anchored on cwd as file_path is; then normalize_rel. A result that is
@@ -488,10 +551,124 @@ sw_flush_token() {
     tok=""
 }
 
+# Step 5 for one candidate token $1. Uses the caller's cwd_c, root_c and
+# index_l. Prints the hit and returns 0, or returns 1.
+sw_candidate_hit() {
+    local t="$1" cand rel
+    rel=""
+    if [[ "${t}" == '$'* || "${t}" == '~'* ]]; then
+        if [[ "${t}" == */* ]]; then
+            rel="$(collapse_dot_segments "${t#*/}")"
+        fi
+    else
+        cand="${t}"
+        if [[ "${cand}" != /* && "${cand}" != ?:* && "${cwd_c}" != "${root_c}" ]]; then
+            cand="${cwd%/}/${cand}"
+        fi
+        rel="$(normalize_rel "${cand}" "${project_root}")"
+    fi
+    if [[ -n "${rel}" ]]; then
+        if [[ "$(to_lower "${rel}")" == "${index_l}" ]] || is_protected_rel "${rel}"; then
+            printf '%s' "${rel}"
+            return 0
+        fi
+    fi
+    return 1
+}
+
+# Step 4b (SW-132) for the copy segment held in SW_TOKS. The destination is,
+# in order: the value of -t / --target-directory, or of -destination or any
+# prefix of it of 3+ letters (-des, -dest ...), given as the next token or
+# after ':' / '='; failing that, the last positional token, when there are 2+
+# positionals, or 1+ once a source was named. The value of -path /
+# -literalpath / -lp / -pspath is a named source; the value of -filter /
+# -include / -exclude / -credential / -fromsession / -tosession is skipped;
+# any other dash token is a flag. The token after '>' is left to the redirect
+# rule. Mirrors Get-ShellCopyHit in spec-gate.ps1. Known gaps: a move FROM a
+# protected path (it deletes the source, like rm, which is not checked), the
+# Move-Item alias mi, and a POSIX cluster such as -rt.
+sw_copy_hit() {
+    local k t name val has_val role want="" named_src=0 last d s base
+    local -a dests=() srcs=() pos=()
+    for (( k = 1; k < ${#SW_TOKS[@]}; k++ )); do
+        t="${SW_TOKS[$k]}"
+        if [[ -n "${want}" ]]; then
+            if [[ "${want}" == "dest" ]]; then
+                dests+=("${t}")
+            elif [[ "${want}" == "src" ]]; then
+                srcs+=("${t}")
+                named_src=1
+            fi
+            want=""
+            continue
+        fi
+        if [[ "${t}" == ">" ]]; then
+            want="skip"
+            continue
+        fi
+        if [[ "${t}" == -* && "${t}" != "-" ]]; then
+            name="${t#-}"
+            name="${name#-}"
+            val=""
+            has_val=0
+            if [[ "${name}" == *[:=]* ]]; then
+                val="${name#*[:=]}"
+                name="${name%%[:=]*}"
+                has_val=1
+            fi
+            role=""
+            if [[ "${name}" == "t" || "${name}" == "target-directory" ]]; then
+                role="dest"
+            elif [[ ${#name} -ge 3 && "destination" == "${name}"* ]]; then
+                role="dest"
+            else
+                case "${name}" in
+                    path|literalpath|lp|pspath) role="src" ;;
+                    filter|include|exclude|credential|fromsession|tosession) role="skip" ;;
+                esac
+            fi
+            if [[ -n "${role}" ]]; then
+                if [[ ${has_val} -eq 1 ]]; then
+                    if [[ "${role}" == "dest" && -n "${val}" ]]; then
+                        dests+=("${val}")
+                    elif [[ "${role}" == "src" && -n "${val}" ]]; then
+                        srcs+=("${val}")
+                        named_src=1
+                    fi
+                else
+                    want="${role}"
+                fi
+            fi
+            continue
+        fi
+        pos+=("${t}")
+    done
+    if [[ ${#dests[@]} -eq 0 ]]; then
+        if [[ ${#pos[@]} -ge 2 ]] || [[ ${named_src} -eq 1 && ${#pos[@]} -ge 1 ]]; then
+            last=$(( ${#pos[@]} - 1 ))
+            dests+=("${pos[$last]}")
+            unset "pos[$last]"
+        fi
+    fi
+    for s in "${pos[@]}"; do
+        srcs+=("${s}")
+    done
+    for d in "${dests[@]}"; do
+        sw_candidate_hit "${d}" && return 0
+        for s in "${srcs[@]}"; do
+            base="${s##*/}"
+            if [[ -n "${base}" ]]; then
+                sw_candidate_hit "${d%/}/${base}" && return 0
+            fi
+        done
+    done
+    return 1
+}
+
 # Steps 3-5 for the segment held in SW_TOKS. Uses the caller's cwd_c,
 # root_c and index_l. Prints the hit and returns 0, or returns 1.
 sw_segment_hit() {
-    local verb writer k t prev cand rel
+    local verb writer k t prev
     [[ ${#SW_TOKS[@]} -eq 0 ]] && return 1
     verb="${SW_TOKS[0]##*/}"
     writer=0
@@ -506,6 +683,9 @@ sw_segment_hit() {
                 fi
             done
             ;;
+        cp|mv|copy|move|cpi|copy-item|move-item)
+            sw_copy_hit && return 0
+            ;;
     esac
     prev=""
     for (( k = 0; k < ${#SW_TOKS[@]}; k++ )); do
@@ -515,24 +695,7 @@ sw_segment_hit() {
             continue
         fi
         if [[ "${prev}" == ">" ]] || [[ ${writer} -eq 1 && ${k} -ge 1 ]]; then
-            rel=""
-            if [[ "${t}" == '$'* || "${t}" == '~'* ]]; then
-                if [[ "${t}" == */* ]]; then
-                    rel="$(collapse_dot_segments "${t#*/}")"
-                fi
-            else
-                cand="${t}"
-                if [[ "${cand}" != /* && "${cand}" != ?:* && "${cwd_c}" != "${root_c}" ]]; then
-                    cand="${cwd%/}/${cand}"
-                fi
-                rel="$(normalize_rel "${cand}" "${project_root}")"
-            fi
-            if [[ -n "${rel}" ]]; then
-                if [[ "$(to_lower "${rel}")" == "${index_l}" ]] || is_protected_rel "${rel}"; then
-                    printf '%s' "${rel}"
-                    return 0
-                fi
-            fi
+            sw_candidate_hit "${t}" && return 0
         fi
         prev=""
     done
@@ -601,7 +764,7 @@ emit_transition_metric() {
 }
 
 # --- spec_transition: general lifecycle scan (read-only, all 5 prefixes x any status) ---
-# Deliberately a SEPARATE scan from the FEAT-/done-only `pending_done`
+# Deliberately a SEPARATE scan from the feature/done-only `pending_done`
 # extraction inside Rule 0 below: that one backs a live gate decision (see its
 # Rule 0 scope comment) and must not be refactored into this one, which only
 # feeds the observational spec_transition metric. Row shape is
@@ -703,7 +866,7 @@ emit_transition_metrics() {
 # would assert a split that did not happen - never add a call site here on a
 # block/deny path.
 #
-# Scoped to FEAT- parents only: Gate Complexity decompose is a /sd:feature
+# Scoped to feature-prefix parents only: Gate Complexity decompose is a /sd:feature
 # mechanism (commands/feature.md Face B); BUG-/REF-/PERF-/RCA- rows can never
 # go through it, so matching their prefix too would only add false-positive
 # surface for coincidental id-prefix collisions with no corresponding
@@ -730,7 +893,7 @@ emit_complexity_split_metrics() {
         id="${transition_id[$i]}"
         [[ "${transition_phase[$i]}" == "archived" ]] || continue
         case "${id}" in
-            FEAT-*) ;;
+            "${feature_prefix}-"*) ;;
             *) continue ;;
         esac
         child_found=0
@@ -744,152 +907,15 @@ emit_complexity_split_metrics() {
     done
 }
 
-# --- Rule 0: verify gate on the spec index ------------------------------------
-# A row transitioning to done requires a passing /sd:verify artifact; a
-# verified close-out is allowed through the protected-path rule. Any other
-# direct index edit falls through to Rule 1. Mirrors spec-gate.ps1 Rule 0.
-#
-# Scope: FEAT- rows only. Bug/refactor/perf/rca workflows do not produce
-# 02-tasks.md and never run /sd:verify, so gating them here would hard-STOP
-# their close-out at VF002 with no way through. Non-FEAT rows fall through to
-# Rule 0b, which allows their `in-progress -> done` like any other legal
-# status transition (SW-75) - until their workflows integrate /sd:verify
-# (follow-up spec).
-#
-# Bundled-edit limitation: when every newly-done FEAT row in the pending edit
-# has a passing artifact, the WHOLE edit is allowed - including any unrelated
-# row changes bundled into the same Write/Edit/MultiEdit. This hook inspects
-# only the done-transition lines, not a full diff, so a bundled edit could in
-# principle piggyback an unrelated change. Accepted limitation (hook-scale
-# diff inspection is out of scope); the /sd:spec registry commands are the
-# semantic guard for anything this coarse check cannot see.
-
-verify_gate="$(printf '%s' "${config_json}" | jq -r 'if .hooks.specGate.verifyGate == false then "false" else "true" end' 2>/dev/null)"
-spec_dir="$(printf '%s' "${config_json}" | jq -r '.spec.dir // ".specs"' 2>/dev/null)"
-
-rel_lower="$(to_lower "${rel}")"
-index_rel_norm="${index_rel//\\//}"
-index_rel_lower="$(to_lower "${index_rel_norm}")"
-
-# spec_transition metric: read-only, general lifecycle scan of THIS index.md
-# edit. Populated unconditionally of verify_gate (it never influences the
-# gate decision, only records whatever decision is ultimately reached below);
-# left empty whenever this edit is not to the index file.
-if [[ "${rel_lower}" == "${index_rel_lower}" ]]; then
-    collect_spec_transitions
-fi
-
-if [[ "${verify_gate}" == "true" && "${rel_lower}" == "${index_rel_lower}" ]]; then
-    fragments=""
-    case "${tool_name}" in
-        Edit)      fragments="$(printf '%s' "${input}" | jq -r '.tool_input.new_string // empty' 2>/dev/null)" ;;
-        Write)     fragments="$(printf '%s' "${input}" | jq -r '.tool_input.content // empty' 2>/dev/null)" ;;
-        MultiEdit) fragments="$(printf '%s' "${input}" | jq -r '[.tool_input.edits[]?.new_string // empty] | join("\n")' 2>/dev/null)" ;;
-    esac
-
-    if [[ -n "${fragments}" ]]; then
-        # IDs marked done in the pending edit's new content. Extracts only the
-        # FIRST id per line (matches pwsh's `-match` + $Matches[0] semantics) -
-        # a `grep -o` here would emit every id on the line, including one that
-        # is merely mentioned in a title (e.g. "Follow-up to BUG-002"), which
-        # would wrongly fold an unrelated spec into the transition set.
-        # FEAT- only (see Rule 0 scope comment above): DELIBERATELY narrower
-        # than Rule 3's in-progress scan below.
-        pending_done="$(printf '%s' "${fragments}" \
-            | grep -E '\|[[:space:]]*done[[:space:]]*\|' 2>/dev/null \
-            | awk 'match($0, /FEAT-[A-Za-z0-9_-]+/) { print substr($0, RSTART, RLENGTH) }' \
-            | tr -d '\r' | LC_ALL=C sort -u)"
-        # IDs the on-disk index already records as done (not a transition).
-        # Same first-match-per-line extraction as above.
-        already_done=""
-        if [[ -f "${index_path}" ]]; then
-            already_done="$(grep -E '\|[[:space:]]*done[[:space:]]*\|' "${index_path}" 2>/dev/null \
-                | awk 'match($0, /FEAT-[A-Za-z0-9_-]+/) { print substr($0, RSTART, RLENGTH) }' \
-                | tr -d '\r' | LC_ALL=C sort -u)"
-        fi
-
-        transition_ids=""
-        while IFS= read -r id; do
-            [[ -z "${id}" ]] && continue
-            if [[ -n "${already_done}" ]] && printf '%s\n' "${already_done}" | grep -qx "${id}"; then
-                continue
-            fi
-            transition_ids="${transition_ids}${id}"$'\n'
-        done <<< "${pending_done}"
-
-        if [[ -n "${transition_ids}" ]]; then
-            missing=""
-            while IFS= read -r id; do
-                [[ -z "${id}" ]] && continue
-                artifact="${project_root}/${spec_dir}/${id}/06-verify.md"
-                if [[ ! -f "${artifact}" ]] \
-                   || ! grep -q -i -E '^result:[[:space:]]*pass[[:space:]]*$' "${artifact}" 2>/dev/null; then
-                    if [[ -z "${missing}" ]]; then
-                        missing="${id}"
-                    else
-                        missing="${missing}, ${id}"
-                    fi
-                fi
-            done <<< "${transition_ids}"
-
-            if [[ -n "${missing}" ]]; then
-                emit_block "spec-gate: index row(s) [${missing}] -> done but no passing /sd:verify artifact. Run /sd:verify <spec-ID>; close-out is allowed only after ${spec_dir}/<ID>/06-verify.md records 'result: pass'."
-                # Metrics are emitted AFTER the block decision above is
-                # already written to stdout - never inside the decision path.
-                while IFS= read -r id; do
-                    [[ -z "${id}" ]] && continue
-                    id_decision="allow"
-                    if printf '%s\n' "${missing}" | tr ',' '\n' | sed 's/^ *//;s/ *$//' | grep -qx "${id}"; then
-                        id_decision="block"
-                    fi
-                    emit_gate_metric "${id}" "done" "verify" "${id_decision}"
-                done <<< "${transition_ids}"
-                emit_transition_metrics "block"
-                # No emit_complexity_split_metrics here: the whole edit is
-                # denied, so nothing in it - including any bundled parent
-                # archive + child registration - actually reached disk. See
-                # the function's own comment.
-                exit 0
-            fi
-            # Every transitioning spec has a passing artifact - allow the close-out.
-            while IFS= read -r id; do
-                [[ -z "${id}" ]] && continue
-                emit_gate_metric "${id}" "done" "verify" "allow"
-            done <<< "${transition_ids}"
-            emit_transition_metrics "allow"
-            emit_complexity_split_metrics
-            exit 0
-        fi
-    fi
-fi
-
-# --- Rule 0b: legal status transitions on the spec index (SW-75) -------------
-# Every workflow (/sd:feature, /sd:bug, /sd:refactor, /sd:perf, /sd:rca,
-# /sd:port, /sd:spec, /sd:release) registers its row and moves its Status by
-# editing index.md with the Edit tool. Rule 1 alone would deny all of that
-# under a permission mode that honors hook decisions. This rule lets through
-# an edit whose NET effect is only:
-#   - new rows registered at `draft` or `approved` (refactor registers at its
-#     Gate 1), and/or
-#   - existing rows whose Status cell - and nothing else - moves along a
-#     workflow edge (index_edges below).
-# Everything else - a title/date change, a deleted or reordered row, a header
-# change, an illegal jump - falls through to Rule 1 and is blocked.
-#
-# The post-edit file is rebuilt (Write content, or Edit/MultiEdit literal
-# replacement applied to the on-disk file) and compared row-by-row with each
-# row's Status cell masked, so a change riding along with a legal transition
-# cannot slip through (unlike Rule 0's fragment scan). A FEAT- row moving to
-# `done` is NOT an edge here: Rule 0 owns it (verify artifact required), and
-# with verifyGate off it stays blocked by Rule 1 exactly as before.
-#
-# The whole decision runs in ONE jq program so line splitting and literal
-# replacement match spec-gate.ps1's .NET string ops (Test-IndexTransitionEdit)
-# exactly. Output: one "id<TAB>from<TAB>to" line per changed row, or nothing
-# when the edit is not a pure legal transition.
-index_transition_changes() {
-    [[ -f "${index_path}" ]] || return 0
-    printf '%s' "${input}" | jq -r --rawfile old "${index_path}" --arg prefixes "${spec_prefixes}" '
+# --- post-edit index (Rules 0 and 0b) ----------------------------------------
+# jq definitions shared by Rule 0's rebuild (index_done_rebuild) and Rule 0b
+# (index_transition_changes), so both read the post-edit file the same way.
+# row: a table line whose ID cell is a spec ID and whose Status cell is one of
+# the five statuses, else null. post_edit($in): the index text once the pending
+# Write/Edit/MultiEdit lands, applied as literal replacement to the on-disk
+# text (.), or null when it cannot be applied. spec-gate.ps1 mirrors each step
+# in ConvertTo-IndexLines, ConvertTo-IndexRow and Get-PostEditIndexText.
+readonly INDEX_JQ_DEFS='
         def norm: gsub("\r\n"; "\n");
         def lines: ltrimstr("﻿") | norm | split("\n") | map(rtrimstr("\r"));
         def trimws: gsub("^[ \t]+|[ \t]+$"; "");
@@ -913,19 +939,223 @@ index_transition_changes() {
                     else $parts[0] + $n + ($parts[1:] | join($o)) end
                   end
             end;
+        def post_edit($in):
+            if $in.tool_name == "Write" then
+                (if ($in.tool_input.content | type) == "string" then $in.tool_input.content else null end)
+            elif $in.tool_name == "Edit" then
+                apply($in.tool_input)
+            elif $in.tool_name == "MultiEdit" then
+                reduce ($in.tool_input.edits // [])[] as $e (.; apply($e))
+            else null end;
+'
+
+# Rule 0's view of the post-edit index (SW-139). Prints nothing when the edit
+# cannot be rebuilt. Otherwise prints "rebuilt", then one "id<TAB>from" line per
+# feature row that is `done` after the edit and was not before (from is "-" for
+# a new row), sorted. A missing index rebuilds from empty text: a Write still
+# works, an Edit does not.
+index_done_rebuild() {
+    local old_arg=(--arg old "")
+    [[ -f "${index_path}" ]] && old_arg=(--rawfile old "${index_path}")
+    printf '%s' "${input}" | jq -r "${old_arg[@]}" --arg prefixes "${spec_prefixes}" \
+        --arg feature "${feature_prefix}" "${INDEX_JQ_DEFS}"'
+        . as $in
+        | ($old | ltrimstr("﻿") | norm) as $oldtext
+        | ($oldtext | post_edit($in)) as $newtext
+        | if $newtext == null then empty else
+            "rebuilt",
+            (([$oldtext | lines[] | row | select(. != null)] | map({(.id): .st}) | add // {}) as $ost
+             | [$newtext | lines[] | row | select(. != null)
+                | select((.id | startswith($feature + "-")) and .st == "done" and ($ost[.id] // "-") != "done")
+                | "\(.id)\t\($ost[.id] // "-")"]
+             | unique[])
+          end
+    ' 2>/dev/null
+}
+
+# --- Rule 0: verify gate on the spec index ------------------------------------
+# A row transitioning to done requires a passing /sd:verify artifact; a
+# verified close-out is allowed through the protected-path rule. Any other
+# direct index edit falls through to Rule 1. Mirrors spec-gate.ps1 Rule 0.
+#
+# Scope: feature rows only - IDs under spec.prefixes.feature, default FEAT
+# (SW-136). Bug/refactor/perf/rca workflows do not produce
+# 02-tasks.md and never run /sd:verify, so gating them here would hard-STOP
+# their close-out at VF002 with no way through. Non-feature rows fall through to
+# Rule 0b, which allows their `in-progress -> done` like any other legal
+# status transition (SW-75) - until their workflows integrate /sd:verify
+# (follow-up spec).
+#
+# Which rows are closing (SW-139): the union of two reads. The rebuild
+# (index_done_rebuild) applies the edit to the on-disk index and reads every
+# feature row whose Status cell becomes `done` - the only read that sees a
+# status-cell-only Edit, or a title that names another feature. The fragment
+# scan (extract_done_feature_ids) reads the new text alone and is kept for an
+# edit the rebuild cannot apply and for an ID cell the rebuild cannot parse (a
+# linked ID), so no edit is less checked than before SW-139.
+#
+# Bundled-edit limitation: when every newly-done feature row in the pending edit
+# has a passing artifact, the WHOLE edit is allowed - including any unrelated
+# row changes bundled into the same Write/Edit/MultiEdit. This hook inspects
+# only the done-transition lines, not a full diff, so a bundled edit could in
+# principle piggyback an unrelated change. Accepted limitation (hook-scale
+# diff inspection is out of scope); the /sd:spec registry commands are the
+# semantic guard for anything this coarse check cannot see.
+
+verify_gate="$(printf '%s' "${config_json}" | jq -r 'if .hooks.specGate.verifyGate == false then "false" else "true" end' 2>/dev/null)"
+spec_dir="$(printf '%s' "${config_json}" | jq -r '.spec.dir // ".specs"' 2>/dev/null)"
+
+rel_lower="$(to_lower "${rel}")"
+index_rel_norm="${index_rel//\\//}"
+index_rel_lower="$(to_lower "${index_rel_norm}")"
+
+# spec_transition metric: read-only, general lifecycle scan of THIS index.md
+# edit. Populated unconditionally of verify_gate (it never influences the
+# gate decision, only records whatever decision is ultimately reached below);
+# left empty whenever this edit is not to the index file.
+if [[ "${rel_lower}" == "${index_rel_lower}" ]]; then
+    feature_prefix="$(resolve_feature_prefix)"
+    collect_spec_transitions
+fi
+
+if [[ "${verify_gate}" == "true" && "${rel_lower}" == "${index_rel_lower}" ]]; then
+    fragments=""
+    case "${tool_name}" in
+        Edit)      fragments="$(printf '%s' "${input}" | jq -r '.tool_input.new_string // empty' 2>/dev/null)" ;;
+        Write)     fragments="$(printf '%s' "${input}" | jq -r '.tool_input.content // empty' 2>/dev/null)" ;;
+        MultiEdit) fragments="$(printf '%s' "${input}" | jq -r '[.tool_input.edits[]?.new_string // empty] | join("\n")' 2>/dev/null)" ;;
+    esac
+
+    transition_ids=""
+    if [[ -n "${fragments}" ]]; then
+        # IDs marked done in the pending edit's new content, read from each
+        # row's ID cell - an ID merely mentioned in a title (e.g. "regression of
+        # FEAT-002") must not fold an unrelated spec into the transition set.
+        # Feature rows only (see Rule 0 scope comment above): DELIBERATELY
+        # narrower than Rule 3's in-progress scan below.
+        pending_done="$(printf '%s' "${fragments}" | extract_done_feature_ids)"
+        # IDs the on-disk index already records as done (not a transition).
+        # Same extraction as above: a done BUG row whose title names a feature
+        # must not make that feature look closed already.
+        already_done=""
+        if [[ -f "${index_path}" ]]; then
+            already_done="$(extract_done_feature_ids < "${index_path}")"
+        fi
+
+        while IFS= read -r id; do
+            [[ -z "${id}" ]] && continue
+            if [[ -n "${already_done}" ]] && printf '%s\n' "${already_done}" | grep -qx "${id}"; then
+                continue
+            fi
+            transition_ids="${transition_ids}${id}"$'\n'
+        done <<< "${pending_done}"
+    fi
+
+    # Runs even when the edit sends no new text: an Edit with an empty
+    # new_string can still delete its way to a `done` Status cell.
+    rebuilt_rows="$(index_done_rebuild)"
+    while IFS=$'\t' read -r r_id r_from; do
+        # A native Windows jq.exe ends every line but the last with CR.
+        r_id="${r_id%$'\r'}"
+        r_from="${r_from%$'\r'}"
+        [[ -z "${r_id}" || "${r_id}" == "rebuilt" ]] && continue
+        transition_ids="${transition_ids}${r_id}"$'\n'
+        # Record the transition for the spec_transition metric when the fragment
+        # scan missed it, e.g. a status-cell-only Edit.
+        r_seen=0
+        for i in "${!transition_id[@]}"; do
+            [[ "${transition_id[$i]}" == "${r_id}" ]] && r_seen=1
+        done
+        if [[ ${r_seen} -eq 0 ]]; then
+            transition_id+=("${r_id}")
+            transition_phase+=("done")
+            transition_from+=("${r_from}")
+        fi
+    done <<< "${rebuilt_rows}"
+    if [[ -n "${transition_ids}" ]]; then
+        transition_ids="$(printf '%s' "${transition_ids}" | LC_ALL=C sort -u)"$'\n'
+    fi
+
+    if [[ -n "${transition_ids}" ]]; then
+        missing=""
+        while IFS= read -r id; do
+            [[ -z "${id}" ]] && continue
+            artifact="${project_root}/${spec_dir}/${id}/06-verify.md"
+            if [[ ! -f "${artifact}" ]] \
+               || ! grep -q -i -E '^result:[[:space:]]*pass[[:space:]]*$' "${artifact}" 2>/dev/null; then
+                if [[ -z "${missing}" ]]; then
+                    missing="${id}"
+                else
+                    missing="${missing}, ${id}"
+                fi
+            fi
+        done <<< "${transition_ids}"
+
+        if [[ -n "${missing}" ]]; then
+            emit_block "spec-gate: index row(s) [${missing}] -> done but no passing /sd:verify artifact. Run /sd:verify <spec-ID>; close-out is allowed only after ${spec_dir}/<ID>/06-verify.md records 'result: pass'."
+            # Metrics are emitted AFTER the block decision above is
+            # already written to stdout - never inside the decision path.
+            while IFS= read -r id; do
+                [[ -z "${id}" ]] && continue
+                id_decision="allow"
+                if printf '%s\n' "${missing}" | tr ',' '\n' | sed 's/^ *//;s/ *$//' | grep -qx "${id}"; then
+                    id_decision="block"
+                fi
+                emit_gate_metric "${id}" "done" "verify" "${id_decision}"
+            done <<< "${transition_ids}"
+            emit_transition_metrics "block"
+            # No emit_complexity_split_metrics here: the whole edit is
+            # denied, so nothing in it - including any bundled parent
+            # archive + child registration - actually reached disk. See
+            # the function's own comment.
+            exit 0
+        fi
+        # Every transitioning spec has a passing artifact - allow the close-out.
+        while IFS= read -r id; do
+            [[ -z "${id}" ]] && continue
+            emit_gate_metric "${id}" "done" "verify" "allow"
+        done <<< "${transition_ids}"
+        emit_transition_metrics "allow"
+        emit_complexity_split_metrics
+        exit 0
+    fi
+fi
+
+# --- Rule 0b: legal status transitions on the spec index (SW-75) -------------
+# Every workflow (/sd:feature, /sd:bug, /sd:refactor, /sd:perf, /sd:rca,
+# /sd:port, /sd:spec, /sd:release) registers its row and moves its Status by
+# editing index.md with the Edit tool. Rule 1 alone would deny all of that
+# under a permission mode that honors hook decisions. This rule lets through
+# an edit whose NET effect is only:
+#   - new rows registered at `draft` or `approved` (refactor registers at its
+#     Gate 1), and/or
+#   - existing rows whose Status cell - and nothing else - moves along a
+#     workflow edge (index_edges below).
+# Everything else - a title/date change, a deleted or reordered row, a header
+# change, an illegal jump - falls through to Rule 1 and is blocked.
+#
+# The post-edit file is rebuilt (Write content, or Edit/MultiEdit literal
+# replacement applied to the on-disk file) and compared row-by-row with each
+# row's Status cell masked, so a change riding along with a legal transition
+# cannot slip through (unlike Rule 0's fragment scan). A feature row moving to
+# `done` is NOT an edge here: Rule 0 owns it (verify artifact required), and
+# with verifyGate off it stays blocked by Rule 1 exactly as before.
+#
+# The whole decision runs in ONE jq program so line splitting and literal
+# replacement match spec-gate.ps1's .NET string ops (Test-IndexTransitionEdit)
+# exactly. Output: one "id<TAB>from<TAB>to" line per changed row, or nothing
+# when the edit is not a pure legal transition.
+index_transition_changes() {
+    [[ -f "${index_path}" ]] || return 0
+    printf '%s' "${input}" | jq -r --rawfile old "${index_path}" --arg prefixes "${spec_prefixes}" \
+        --arg feature "${feature_prefix}" "${INDEX_JQ_DEFS}"'
         def edges: ["draft>approved", "approved>in-progress", "in-progress>done",
                     "done>archived", "archived>in-progress", "draft>archived",
                     "approved>archived"];
 
         . as $in
         | ($old | ltrimstr("﻿") | norm) as $oldtext
-        | (if $in.tool_name == "Write" then
-               (if ($in.tool_input.content | type) == "string" then $in.tool_input.content else null end)
-           elif $in.tool_name == "Edit" then
-               ($oldtext | apply($in.tool_input))
-           elif $in.tool_name == "MultiEdit" then
-               reduce ($in.tool_input.edits // [])[] as $e ($oldtext; apply($e))
-           else null end) as $newtext
+        | ($oldtext | post_edit($in)) as $newtext
         | if $newtext == null then empty else
             ($oldtext | lines) as $ol | ($newtext | lines) as $nl
             | [$ol[] | row | select(. != null)] as $orows
@@ -944,7 +1174,7 @@ index_transition_changes() {
                 | if $omask != $nmask or ($chg | length) == 0 then empty
                   elif any($chg[];
                         if .from == "-" then (.to | IN("draft", "approved")) | not
-                        elif (.id | startswith("FEAT-")) and .to == "done" then true
+                        elif (.id | startswith($feature + "-")) and .to == "done" then true
                         else ((.from + ">" + .to) | IN(edges[])) | not end) then empty
                   else $chg[] | "\(.id)\t\(.from)\t\(.to)" end
               end

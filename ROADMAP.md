@@ -4,7 +4,7 @@ Planned and exploratory work for specwright. Shipped items live in [`CHANGELOG.m
 this file is forward-looking only and intentionally non-binding - priorities shift as the engine is
 dogfooded on real projects.
 
-Current released version: **1.7.0** (see the [changelog](CHANGELOG.md) for what shipped).
+Current released version: **1.8.0** (see the [changelog](CHANGELOG.md) for what shipped).
 
 ## Near-term
 
@@ -23,9 +23,6 @@ Larger items that each warrant a full `/sd:feature` spec before building.
   not only in Claude Code. Needs a spec to settle how commands, agents, skills, and hooks map onto
   Codex equivalents, and an installer target for it. The engine stays generic (see Non-goals); only
   the Layer 1 packaging and the hook wiring differ per host. Priority: do this before submission.
-
-Substantial work is also already specced and built, queued for the next version cut - see the
-`[Unreleased]` section of [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Exploratory
 
