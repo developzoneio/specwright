@@ -1,0 +1,11 @@
+{
+  "spec": {
+    "dir": ".specs",
+    "indexFile": ".specs/index.md"
+  },
+  "paths": {
+    "protected": [
+      "LICENSE"
+    ]
+  }
+}

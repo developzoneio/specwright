@@ -633,6 +633,53 @@ function Test-IndexTransitionEdit {
     }
 }
 
+# Rule 0's view of the post-edit index (SW-139). Mirrors index_done_rebuild in
+# spec-gate.sh. $null when the edit cannot be rebuilt; otherwise the feature
+# rows ({Id, From}) that are 'done' after the edit and were not before (From is
+# '-' for a new row), ordinal-sorted on "Id<TAB>From" as jq's unique sorts. A
+# missing index rebuilds from empty text: a Write still works, an Edit does not.
+function Get-RebuiltDoneTransitions {
+    param([object]$HookInput, [string]$IndexPath, [string]$Prefixes, [string]$FeaturePrefix = 'FEAT')
+    try {
+        $oldText = ''
+        if (Test-Path -LiteralPath $IndexPath) {
+            $oldText = [System.IO.File]::ReadAllText($IndexPath, (New-Object System.Text.UTF8Encoding($false)))
+        }
+        if ($oldText.Length -gt 0 -and $oldText[0] -eq [char]0xFEFF) { $oldText = $oldText.Substring(1) }
+        $oldText = $oldText.Replace("`r`n", "`n")
+        $newText = Get-PostEditIndexText -HookInput $HookInput -OldText $oldText
+        if ($null -eq $newText) { return $null }
+
+        # Last row wins on a duplicate ID, as jq's `add` over the row objects.
+        $oldStatus = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([System.StringComparer]::Ordinal)
+        foreach ($l in (ConvertTo-IndexLines -Text $oldText)) {
+            $r = ConvertTo-IndexRow -Line $l -Prefixes $Prefixes
+            if ($null -ne $r) { $oldStatus[$r.Id] = $r.St }
+        }
+        $keys = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+        foreach ($l in (ConvertTo-IndexLines -Text $newText)) {
+            $r = ConvertTo-IndexRow -Line $l -Prefixes $Prefixes
+            if ($null -eq $r) { continue }
+            if (-not $r.Id.StartsWith("$FeaturePrefix-", [System.StringComparison]::Ordinal)) { continue }
+            if ($r.St -cne 'done') { continue }
+            $from = '-'
+            if ($oldStatus.ContainsKey($r.Id)) { $from = $oldStatus[$r.Id] }
+            if ($from -ceq 'done') { continue }
+            [void]$keys.Add($r.Id + "`t" + $from)
+        }
+        $sorted = [string[]]@($keys)
+        [Array]::Sort($sorted, [System.StringComparer]::Ordinal)
+        $result = New-Object System.Collections.Generic.List[object]
+        foreach ($k in $sorted) {
+            $parts = $k.Split("`t")
+            $result.Add([pscustomobject]@{ Id = $parts[0]; From = $parts[1] }) | Out-Null
+        }
+        return ,$result
+    } catch {
+        return $null
+    }
+}
+
 function Test-MetricsPathSafe {
     param([string]$RelPath)
     # A metrics path is not an arbitrary-write primitive: reject anything
@@ -1260,6 +1307,14 @@ if ($isShell) {
 # status transition (SW-75) - until their workflows integrate /sd:verify
 # (follow-up spec).
 #
+# Which rows are closing (SW-139): the union of two reads. The rebuild
+# (Get-RebuiltDoneTransitions) applies the edit to the on-disk index and reads
+# every feature row whose Status cell becomes 'done' - the only read that sees a
+# status-cell-only Edit, or a title that names another feature. The fragment
+# scan (Get-DoneTransitionIds) reads the new text alone and is kept for an edit
+# the rebuild cannot apply and for an ID cell the rebuild cannot parse (a linked
+# ID), so no edit is less checked than before SW-139.
+#
 # Bundled-edit limitation: when every newly-done feature row in the pending edit
 # has a passing artifact, the WHOLE edit is allowed - including any unrelated
 # row changes bundled into the same Write/Edit/MultiEdit. This hook inspects
@@ -1298,6 +1353,27 @@ if ($verifyGateOn -and [string]::Equals($rel, $indexRel, [System.StringCompariso
     $indexAbs = Join-Path $projectRoot $indexRel
     $doneIds = Get-DoneTransitionIds -HookInput $hookInput -IndexPath $indexAbs `
         -Prefixes $specPrefixes -FeaturePrefix $featurePrefix
+    # Runs even when the edit sends no new text: an Edit with an empty
+    # new_string can still delete its way to a 'done' Status cell.
+    $rebuilt = Get-RebuiltDoneTransitions -HookInput $hookInput -IndexPath $indexAbs `
+        -Prefixes $specPrefixes -FeaturePrefix $featurePrefix
+    if ($null -ne $rebuilt) {
+        foreach ($rb in $rebuilt) {
+            if (-not $doneIds.Contains($rb.Id)) { $doneIds.Add($rb.Id) | Out-Null }
+            # Record the transition for the spec_transition metric when the
+            # fragment scan missed it, e.g. a status-cell-only Edit.
+            # A List, not `@() + @()`: concatenating onto an empty array throws
+            # "Argument types do not match" in pwsh 7.
+            $isRecorded = $false
+            foreach ($t in $transitions) { if ($t.Id -ceq $rb.Id) { $isRecorded = $true } }
+            if ($isRecorded -eq $false) {
+                $merged = New-Object System.Collections.Generic.List[object]
+                foreach ($t in $transitions) { $merged.Add($t) | Out-Null }
+                $merged.Add([pscustomobject]@{ Id = $rb.Id; Phase = 'done'; From = $rb.From }) | Out-Null
+                $transitions = $merged
+            }
+        }
+    }
     if ($doneIds.Count -gt 0) {
         $missing = New-Object System.Collections.Generic.List[string]
         foreach ($id in $doneIds) {
