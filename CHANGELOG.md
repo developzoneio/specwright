@@ -9,6 +9,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Precedent by concept (ADR 0040)** - new code followed the folder it landed in, not the way the
+  codebase already solved the same idea.
+  - **Concept search.** `sd-pattern-discipline` owns it: 2-4 domain terms, one `Grep` round across
+    the source root, at most 3 files read, each recorded as `file:line - symbol - what to take`.
+    A precedent found this way decides naming and shape; the folder sibling decides placement.
+  - **Spec.** `feature.template.md` has a `## Precedents` section between Why and What. The
+    architect fills it before choosing defaults; a default departs from a precedent only with a
+    stated reason, otherwise it is an Open question.
+  - **Impact map.** `sd-code-explorer` loads `sd-pattern-discipline`, starts from the spec's
+    precedents and searches by concept before sampling the target folder.
+  - **Gate brief.** A `decision:` line takes an optional fifth field, `follows <name>` or
+    `departs from <name>: <reason>`, shown as `Precedent: ...` on the brief line. A departing
+    default ranks above the others of the same impact. Blocks without the field stay valid.
+  - **Constitution template.** New §2.5 Codebase idiom. The reviewer's §2 check covers it, and a
+    new symbol that departs from the spec's precedents without a reason is a WARN. Existing
+    projects add the section by hand; `/sd:setup` never overwrites a constitution.
+- **Per-project base model tier (ADR 0041)** - `models.agents` in project-config raises an agent's
+  default model, for example `{"sd-implementer": "sonnet"}`. Raise only, capped by
+  `models.escalation.ceiling`, applied in every workflow that reads `sd-model-escalation`, and
+  logged once per run as a `model-base:` line in `05-retro.md`. Trigger rows and `escalation:`
+  lines are unchanged.
+
+### Removed
+- **`models.main`, `subagent_default`, `subagent_reasoning`, `subagent_execution`** from the
+  project-config template. Nothing in the engine ever read them (ADR 0041). Existing projects can
+  delete them; leaving them changes nothing.
+
 ## [1.8.0] - 2026-12-14
 
 ### Prompt size report

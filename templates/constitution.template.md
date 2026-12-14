@@ -57,6 +57,24 @@ The constitution is the **single source of truth** for architectural and quality
 - <<e.g. Test files mirror source path under `tests/` with `.Tests` suffix>>
 - <<e.g. Database tables PascalCase singular; columns PascalCase>>
 
+### §2.5. Codebase idiom
+
+New code reads as if the team that wrote the surrounding code wrote it.
+
+- **Precedent by concept, not by folder**: before adding a type, function or rule, find where the
+  codebase already solves the same idea, in any folder, and mirror its name and shape. The files
+  beside the target decide placement and layout only.
+- **Existing vocabulary**: name things with the words the codebase already uses for the same idea.
+  Do not introduce a new concept word where an existing one fits.
+  <<e.g. state holders are `*States`; putting a value onto finished data is `Sync...`>>
+- **Flat over clever**: follow the structure the surrounding code uses. No chain of one-line
+  private helpers, no generic or higher-order helper, and no new abstraction (interface, base
+  class, wrapper) the change does not need.
+- **Documentation follows the file**: add doc comments only where the file already documents its
+  members, in the same form. Elsewhere, at most a one-line comment where the reason is not obvious.
+- **Reuse before writing**: search for an existing helper for the same check and extend it beside
+  where it lives, rather than writing a new one.
+
 ---
 
 ## §3. Quality bars

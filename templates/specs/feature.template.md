@@ -27,6 +27,15 @@ linked_specs: []
 
 <<paragraph>>
 
+## Precedents
+
+<!-- Where the codebase already solves the same idea, found by searching the feature's domain
+     terms across the source tree, not only the folder the change will touch (the concept search
+     in the sd-pattern-discipline skill). One line each. A default in "What" that a precedent
+     settles follows it, or says why it does not. Filled by sd-spec-architect. -->
+
+- <<path:line - symbol - what this feature takes from it, or "none found (searched: <terms>)">>
+
 ## What
 
 <!-- Behavior described as Given/When/Then. List ALL relevant scenarios, including failure
