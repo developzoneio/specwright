@@ -28,8 +28,8 @@ runtime (ADR 0002 is the origin; SW-97 made the split).
 2. **Per-invocation main-thread override.** The main thread raises the model on one subagent
    invocation. An agent's `model:` frontmatter is never edited to escalate.
 3. **No persistence.** An escalation covers exactly one invocation. The next invocation of the
-   same agent - a `refine`, a later phase, a re-plan - starts at its frontmatter default again
-   unless a row fires for it in its own right.
+   same agent - a `refine`, a later phase, a re-plan - starts at its base tier again (see "Base
+   tier") unless a row fires for it in its own right.
 
 ## How the override is applied
 
@@ -47,6 +47,51 @@ An `unapplied` escalation never stops the workflow to ask the user to switch the
 That matters most inside a loop: in `/sd:feature` Phase 4, halting task 5 of 9 for a model switch
 costs more than running that one task at the default, and the `unapplied` line keeps the gap
 visible in the retro.
+
+---
+
+## Base tier
+
+An agent's **base tier** is the model it runs at when no row fires. It is its frontmatter `model`
+unless the project raises it in project-config:
+
+```json
+"models": { "agents": { "sd-implementer": "sonnet" } }
+```
+
+Wherever a command says `model: default`, the default is the base tier, and an invocation that
+names no model at all runs at the base tier too. A project raises a tier
+when the frontmatter one cannot follow the codebase's precedents well enough; it never edits the
+agent.
+
+- **Raise only.** A value at or below the frontmatter tier changes nothing. A lower tier would
+  break the `From` column of every trigger row; cost is capped with `ceiling` instead.
+- **Capped by `ceiling`.** A base above `models.escalation.ceiling` reaches the ceiling, never
+  below the frontmatter tier.
+- **Independent of `enabled`.** `models.escalation.enabled: false` stops the trigger rows, not the
+  base tier: the project asked for that tier on every invocation.
+- **Rows on top of it.** A row fires only when the base tier is below the row's `To`. When the base
+  already reaches it, the row writes nothing, because the agent is already there. Every row raises
+  one step, so when a row fires the base tier is the frontmatter tier, and the row's `From` and the
+  escalation line stay exact. A row that skips a step needs this rule revisited first.
+- **Applied like an override.** Pass the base tier as the `model` parameter on every invocation of
+  that agent in a workflow that reads this file. A command that does not read it (`/sd:review`,
+  `/sd:adr`) invokes at the frontmatter tier.
+- **Invalid entries are skipped.** A key that is not an `sd-*` agent, or a value outside `haiku` /
+  `sonnet` / `opus` (including `inherit` or a pinned ID), is ignored with one WARN per run:
+  "`models.agents.<key>` is invalid - using the agent's default model." The rest of the map
+  applies.
+
+The first invocation of a run that applies a raised base tier appends one line to the spec's
+`05-retro.md`, beside the escalation lines (none when the workflow has no spec, as in
+`/sd:explore`). It does not start with `escalation:`, so the escalation-line validator leaves it
+alone:
+
+```text
+model-base: <agent> <frontmatter> -> <base> (project-config)
+model-base: <agent> <frontmatter> -> <base> (project-config) capped
+model-base: <agent> <frontmatter> -> <base> (project-config) unapplied
+```
 
 ---
 
@@ -94,7 +139,7 @@ Evaluate in order; the first rule that decides, decides.
    point; a row whose condition does not hold writes nothing.
 4. **Absent keys mean defaults.** No `models.escalation` block, or a block missing a key, reads as
    `enabled: true`, `ceiling: "opus"` - a project scaffolded before this policy behaves exactly as
-   it did.
+   it did. No `models.agents` map leaves every agent at its frontmatter tier.
 
 An invalid value - `enabled` that is not a boolean, or a `ceiling` outside `haiku` / `sonnet` /
 `opus` (including `inherit` or a pinned ID) - is never guessed at. WARN once:

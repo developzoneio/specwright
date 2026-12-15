@@ -61,6 +61,12 @@ always `M`, and a create-time `L` estimate trips the **sd-model-escalation** rul
 impact and planning models downstream. It is a spec-level estimate, distinct from a task's
 `Estimated complexity`.
 
+For a **feature** spec, run the concept search of **sd-pattern-discipline** before you choose any
+default, and write what it finds in `## Precedents`. Each default the precedents settle follows
+them, or states in its bullet why it departs. Its `decision:` line in the `GATE_BRIEF` block names
+that precedent and says which (see **sd-gate-brief**, "Agent return blocks"). A departure the spec
+cannot justify from the ticket is an Open question, not a default.
+
 For a **port** spec, the three fidelity tables (path mapping, member manifest, deviation table)
 and the mandatory fidelity acceptance criterion are governed by the **sd-port-fidelity** skill -
 read it before filling them. **sd-spec-templates** covers what else the template needs.
@@ -84,7 +90,11 @@ With `STEP = outline` you write only `01-plan.md` (with `LANE = s`, plus a `## D
 ### `01-plan.md` structure
 
 - Approach: the chosen approach, alternatives considered (one line each) and why, and the
-  critical path in one sentence if `Depends on` does not already make it obvious.
+  critical path in one sentence if `Depends on` does not already make it obvious. When new state
+  or context must reach existing code, run the carrier search of **sd-pattern-discipline** first,
+  starting from the impact map's "Context carriers": every carrier is an alternative, with the
+  reason it is rejected. Treat a design conclusion in `IMPACT` ("cannot", "must") as a claim to
+  check against the cited code, not as a fact.
 - Design decisions: `D<n>` entries, only for decisions the spec does not already settle - omit
   the section entirely when there are none.
 - Risks (what could go wrong, mitigation per risk).
@@ -244,7 +254,7 @@ For every task whose `Files` entry you mark `(new)` (the path does not exist yet
 export, public or exported member, route, or config key, judged against `IMPACT`'s "Public API
 surface" section and the file's current exports):
 
-1. Read the "Precedents & conventions" section of `IMPACT` (appended by `sd-code-explorer`). Prefer precedents already cited there. On the S lane there is no `IMPACT`: read the plan's `## Discovery` section instead.
+1. Read the spec's `## Precedents` section, then the "Precedents & conventions" section of `IMPACT` (appended by `sd-code-explorer`). Prefer precedents already cited there; a precedent found by concept decides a new symbol's name and shape, a folder sibling its placement. On the S lane there is no `IMPACT`: read the plan's `## Discovery` section instead.
 2. If `IMPACT` lacks a suitable precedent, run your own discovery (max 2 Glob/Grep rounds) per the **sd-pattern-discipline** skill.
 3. Fill the task's `Pattern refs` field: 1-3 `file:line` refs, each with a one-line instruction of what to mirror.
 4. An edit-only task (no `Files` entry marked) carries no `Pattern refs` field at all - absent

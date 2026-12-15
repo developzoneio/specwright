@@ -39,7 +39,11 @@ and never add a "Linked specs" body section. A one-sided link fails `/sd:spec va
 
 Fill:
 - **Why** — one paragraph, quantify impact if possible.
-- **What** — Given/When/Then scenarios: happy path, edge cases, failure modes.
+- **Precedents** — 1-3 places where the codebase already solves the same idea, from the concept
+  search in **sd-pattern-discipline**, each `path:line - symbol - what this feature takes from
+  it`; or `none found (searched: <terms>)`. Run the search before choosing any default in What.
+- **What** — Given/When/Then scenarios: happy path, edge cases, failure modes. A default that a
+  precedent settles follows it; one that departs from it states why in the same bullet.
 - **Success criteria** — concrete and checkable (observable test outcome, not "works correctly").
 - **Out of scope** — explicit list; prevents scope creep disputes.
 - **Open questions** — real ambiguities only; don't pad.

@@ -78,10 +78,8 @@
   },
 
   "models": {
-    "main": "sonnet",
-    "subagent_default": "haiku",
-    "subagent_reasoning": "sonnet",
-    "subagent_execution": "haiku",
+    "agents": {},
+    "_agents_use": "Raise an agent's base model for this project, e.g. {\"sd-implementer\": \"sonnet\"}. Raise only, capped by escalation.ceiling; aliases only. Empty = agent frontmatter. See the sd-model-escalation skill, 'Base tier'.",
     "escalation": {
       "enabled": true,
       "ceiling": "opus",

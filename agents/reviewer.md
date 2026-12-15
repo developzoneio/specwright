@@ -91,7 +91,9 @@ Inputs: `TARGET_FILES`, `CONSTITUTION` (path), optional `SPEC_REF`.
 
 Run the full constitution against each target file. Section by section:
 - §1 Architectural non-negotiables -> check layer/pattern rules.
-- §2 Code conventions -> check style, async, error handling, naming.
+- §2 Code conventions -> check style, async, error handling, naming, and codebase idiom: compare
+  each new symbol with the spec's `## Precedents` and the task's `Pattern refs`, per
+  **sd-pattern-discipline**.
 - §3 Quality bars -> note coverage gaps for changed files (SUGGEST level for read-only review).
 - §6 Forbidden patterns -> grep for each forbidden pattern explicitly.
 

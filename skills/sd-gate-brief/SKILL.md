@@ -119,7 +119,10 @@ Lines, in order:
 
 1. `What changes: <one plain sentence>` - the user-visible effect, not the mechanism.
 2. `Decisions (top <k> of <N>):` then up to 3 numbered lines, each
-   `<decision> - Recommended: <default>. <why, one clause>`. With no decision at all, a single
+   `<decision> - Recommended: <default>. <why, one clause>`, followed, when the `decision:` line
+   names a precedent, by ` Precedent: follows <name>.` or
+   ` Precedent: departs from <name> - <reason>.` (`<name>` is a symbol or a file, never a
+   `path:line`). With no decision at all, a single
    line replaces the block: `Decisions: none - the spec only restates the request.` at spec
    approval, `Decisions: none - the plan adds no choice beyond the approved spec.` at a Gate 2
    face.
@@ -186,11 +189,16 @@ mechanical derivations, check results - is not shown at all; the artifacts hold 
 
 1. Rank by **impact** if the decision is wrong: `high` (public API, persisted data, behavior the
    user sees), `medium` (internal structure other code depends on), `low` (local to one unit).
-2. Break ties by **reversibility**, in the task format's vocabulary (`hard` before `moderate`
-   before `trivial`, per **sd-atomic-task-format**).
-3. Break remaining ties by origin: a default the agent chose alone ranks above a choice the
+2. Break ties by **precedent**: a default that departs from the precedent or carrier it names
+   ranks above one that follows a precedent or names none, and so does a default that adds a
+   parameter to a shared signature (per **sd-pattern-discipline**, "Carrier search") whatever it
+   names. A departure is where a reviewer most often has to bring knowledge the agent lacks, and
+   a widened signature usually means an existing channel was missed.
+3. Break remaining ties by **reversibility**, in the task format's vocabulary (`hard` before
+   `moderate` before `trivial`, per **sd-atomic-task-format**).
+4. Break remaining ties by origin: a default the agent chose alone ranks above a choice the
    request already made.
-4. Show the top 3, each with its recommended default. Collapse the rest into the one line from
+5. Show the top 3, each with its recommended default. Collapse the rest into the one line from
    "Brief shape". Never drop a decision to fit the cap: every decision is either shown or listed
    under `### More decisions (shown on details)`.
 
@@ -237,11 +245,17 @@ most important first; the main thread shows them in that order.
 GATE_BRIEF
 gate: spec | plan | complexity | s-lane
 what-changes: <one plain sentence>
-decision: <impact> <reversibility> | <decision> | <recommended default> | <why>
+decision: <impact> <reversibility> | <decision> | <recommended default> | <why> | <precedent>
 risk: <one line>
 task: <task ID> | <plain-language title> | <main file>
 END_GATE_BRIEF
 ```
+
+A `decision:` line may end with a fifth field, `| <precedent>`: `follows <name>` or
+`departs from <name>: <reason>`, where `<name>` is the symbol or file the spec's `## Precedents`
+cites, or at a plan face a carrier the plan lists as an alternative. Leave the field out when no
+precedent bears on the decision; a line without it reads as naming none, so blocks written before
+the field existed stay valid.
 
 `decision:` repeats once per decision (none when there are none); `task:` repeats once per task
 and appears only for `plan`, `complexity` and `s-lane`, one per outline row when the plan has an
